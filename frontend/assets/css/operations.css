@@ -303,3 +303,7 @@ th { color: #ccbcdf; }
 .connectivity [data-tone="error"] { color: #ff97ae; }
 .connectivity [data-tone="ok"] { color: #72e5aa; }
 #catalog-area h1 { text-wrap: balance; }
+
+#exhibition { margin-block: 24px; }
+#exhibition h2 { font-size: 1.25rem; margin-bottom: 12px; }
+#exhibition-status { margin-top: 12px; }

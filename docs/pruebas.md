@@ -1,17 +1,17 @@
 # Matriz de pruebas
 
-Estados registrados el 8 de diciembre de 2026. Las pruebas aisladas interceptan tráfico y ejercitan sólo el frontend. La evidencia de conectividad anterior al 503 se conserva en el [diagnóstico](auditoria.md).
+Estados actualizados el 8 de diciembre de 2026 después de recuperar EC2. Las pruebas aisladas interceptan tráfico y ejercitan sólo el frontend. El [diagnóstico](auditoria.md) conserva resultados históricos y actuales.
 
 | N.º | Caso | Estado | Evidencia o dependencia |
 |---:|---|---|---|
-| 1 | Inicio de sesión real de administrador | Bloqueada | Acceso AWS y cuenta autorizada. Navegación del rol probada de forma aislada. |
-| 2 | Inicio de sesión real de usuario | Bloqueada | Acceso AWS y cuenta autorizada. Navegación del rol probada de forma aislada. |
-| 3 | Credenciales incorrectas | Aprobada | FastAPI devolvió 401 para el origen permitido y datos de prueba inválidos. |
+| 1 | Inicio de sesión real de administrador | Bloqueada | FastAPI responde. Faltan la ruta /plataforma/ en EC2 y una cuenta real autorizada. |
+| 2 | Inicio de sesión real de usuario | Bloqueada | FastAPI responde. Faltan la ruta /plataforma/ en EC2 y una cuenta real autorizada. |
+| 3 | Credenciales incorrectas | Aprobada | FastAPI volvió a devolver 401 para el origen permitido y datos de prueba inválidos. Vercel recibió 403 por origen. |
 | 4 | Cierre de sesión | Bloqueada | Se comprobó el envío de CSRF y el retorno al acceso en la prueba aislada. |
 | 5 | Expiración | Bloqueada | Requiere cuentas válidas, asignaciones verificadas y API AWS disponible. |
 | 6 | Revocación | Bloqueada | Requiere cuentas válidas, asignaciones verificadas y API AWS disponible. |
-| 7 | Invitado | Bloqueada | Faltan el contrato backend y las pruebas reales de la sesión temporal y las reservas. |
-| 8 | Acceso sin autorización | Aprobada | Sin sesión, /api/me respondió 401 y FastAPI rechazó dos upgrades WSS con 403 en la primera ejecución. |
+| 7 | Invitado | Bloqueada | Se verificó la navegación pública y el catálogo real. La API reporta prueba física deshabilitada y OpenAPI no anuncia sesión temporal. |
+| 8 | Acceso sin autorización | Aprobada | Sin sesión, /api/me, /api/vehiculos y /api/control/modo devolvieron 401. Los dos upgrades WSS devolvieron 403. |
 | 9 | Usuario A no accede al vehículo de usuario B | Bloqueada | Requiere cuentas válidas, asignaciones verificadas y API AWS disponible. |
 | 10 | Administrador sin autorización no opera un vehículo vendido | Bloqueada | Requiere cuentas válidas, asignaciones verificadas y API AWS disponible. |
 | 11 | Invitado no accede a recursos privados | Bloqueada | La visita pública oculta sección privada y selector. Falta una sesión temporal real. |
@@ -24,20 +24,20 @@ Estados registrados el 8 de diciembre de 2026. Las pruebas aisladas interceptan 
 | 18 | DEMOS comerciales | Bloqueada | Requiere cuenta de prueba, AWS disponible y verificación de autorización y persistencia. |
 | 19 | DEMOS privadas | Bloqueada | Requiere cuenta de prueba, AWS disponible y verificación de autorización y persistencia. |
 | 20 | Auditoría | Bloqueada | Requiere cuenta de prueba, AWS disponible y verificación de autorización y persistencia. |
-| 21 | Persistencia en RDS | Bloqueada | El health inicial acreditó conectividad. La persistencia de un cambio de prueba exige acceso a RDS. |
-| 22 | Catálogo real | Fallida | HTTP 200 con cuatro modelos en la primera ejecución. Catálogo inaccesible al repetir. |
-| 23 | Disponibilidad de unidades | Bloqueada | Faltan el contrato backend y las pruebas reales de la sesión temporal y las reservas. |
+| 21 | Persistencia en RDS | Bloqueada | FastAPI confirma que accede a RDS. La evidencia de una escritura y su lectura posterior requiere una cuenta autorizada y un registro de prueba. |
+| 22 | Catálogo real | Aprobada | HTTP 200 con cuatro modelos y tres entradas de exhibición. La visita pública carga los datos reales en escritorio, tablet y teléfono. |
+| 23 | Disponibilidad de unidades | Bloqueada | El catálogo lista tres entradas de exhibición. FastAPI indica que la prueba física está deshabilitada y no informa disponibilidad reservable. |
 | 24 | Reserva temporal | Bloqueada | Faltan el contrato backend y las pruebas reales de la sesión temporal y las reservas. |
 | 25 | Exclusión de reservas simultáneas | Bloqueada | Faltan el contrato backend y las pruebas reales de la sesión temporal y las reservas. |
 | 26 | Expiración | Bloqueada | Faltan el contrato backend y las pruebas reales de la sesión temporal y las reservas. |
 | 27 | Liberación segura | Bloqueada | Faltan el contrato backend y las pruebas reales de la sesión temporal y las reservas. |
 | 28 | Bloqueo de comandos no autorizados | Bloqueada | La UI bloqueó órdenes. Falta verificar autorización del servidor con sesiones reales. |
-| 29 | HTTPS real | Fallida | HTTPS con verificación TLS en la primera ejecución. La reanudación devolvió 503 desde la ruta de red. |
-| 30 | API AWS | Fallida | /health y /openapi.json respondieron inicialmente. Última prueba de /health recibió 503. |
-| 31 | Diagnóstico de RDS | Bloqueada | La primera respuesta informó RDS conectado. AWS inaccesible en la reanudación. |
+| 29 | HTTPS real | Aprobada | Los endpoints públicos respondieron mediante HTTPS con validación TLS desde Cloud. La inspección directa del certificado del origen queda pendiente. |
+| 30 | API AWS | Aprobada | /health, /docs, /openapi.json y /api/catalogo respondieron HTTP 200. OpenAPI anuncia 25 rutas HTTP. |
+| 31 | Diagnóstico de RDS | Aprobada | /health respondió HTTP 200 con rds=conectado. La auditoría directa del esquema permanece pendiente. |
 | 32 | WSS autenticado | Bloqueada | Requiere sesión válida, contrato WSS activo y dispositivo cuando corresponda. |
 | 33 | Autorización WSS por unidad | Bloqueada | Requiere sesión válida, contrato WSS activo y dispositivo cuando corresponda. |
-| 34 | Conexión ESP8266 | Bloqueada | Requiere sesión válida, contrato WSS activo y dispositivo cuando corresponda. |
+| 34 | Conexión ESP8266 | Bloqueada | No hay una sesión autorizada para verificar la unidad. El catálogo informa que la prueba física está deshabilitada. |
 | 35 | Reconexión | Bloqueada | Requiere sesión válida, contrato WSS activo y dispositivo cuando corresponda. |
 | 36 | Ausencia de repetición de comandos antiguos | Bloqueada | Requiere sesión válida, contrato WSS activo y dispositivo cuando corresponda. |
 | 37 | Bloqueo de suscripciones cruzadas | Bloqueada | Requiere sesión válida, contrato WSS activo y dispositivo cuando corresponda. |
@@ -73,3 +73,5 @@ Estados registrados el 8 de diciembre de 2026. Las pruebas aisladas interceptan 
 ## Capturas
 
 El acceso se capturó en [escritorio](evidencias/acceso-escritorio.png), [tablet](evidencias/acceso-tablet.png) y [teléfono](evidencias/acceso-telefono.png). El catálogo en [escritorio](evidencias/catalogo-escritorio.png), [tablet](evidencias/catalogo-tablet.png) y [teléfono](evidencias/catalogo-telefono.png) muestra la indisponibilidad real del origen al repetir la prueba.
+
+Después de recuperar EC2, la interfaz volvió a cargar los datos reales de AWS. Las nuevas capturas conservan la exhibición y muestran el estado de la prueba física en [escritorio](evidencias/catalogo-en-linea/catalogo-escritorio.png), [tablet](evidencias/catalogo-en-linea/catalogo-tablet.png) y [teléfono](evidencias/catalogo-en-linea/catalogo-telefono.png).

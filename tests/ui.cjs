@@ -33,6 +33,7 @@ async function verifyPublicFlow(browser, name, viewport) {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.screenshot({ path: join(evidence, 'acceso-' + name + '.png'), fullPage: true });
 
+  const catalogResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/catalogo');
   await guest.click();
   await page.getByRole('heading', { name: 'Catálogo de vehículos IoT' }).waitFor();
   await page.waitForFunction(() => document.querySelector('#catalog').textContent !== 'Cargando catálogo…');
@@ -42,7 +43,12 @@ async function verifyPublicFlow(browser, name, viewport) {
     if (process.env.REQUIRE_LIVE_CATALOG === '1') throw new Error('Catálogo real inaccesible');
     console.log('BLOQUEADA', name, 'carga del catálogo real. Comprobado el estado de indisponibilidad.');
   } else {
-    assert.ok(await page.locator('#catalog article').count() > 0);
+    const catalog = await (await catalogResponse).json();
+    assert.equal(await page.locator('#catalog article').count(), catalog.modelos.length);
+    assert.equal(await page.locator('#exhibition-units article').count(), catalog.exhibicion?.length ?? 0);
+    if (catalog.prueba_fisica_habilitada === false && catalog.exhibicion?.length) {
+      assert.equal(await page.locator('#exhibition-status').textContent(), 'La prueba física está deshabilitada.');
+    }
     console.log('APROBADA', name, 'carga del catálogo real');
   }
   await page.waitForFunction(() => document.querySelector('#api-status').textContent !== 'Verificando');
