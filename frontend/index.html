@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0c18">
+  <title>VEHÍCULO.IOT</title>
+  <link rel="icon" href="./assets/favicon/control.png">
+  <link rel="stylesheet" href="./assets/vendor/bootstrap.min.css">
+  <link rel="stylesheet" href="./assets/css/theme.css">
+  <link rel="stylesheet" href="./assets/css/login.css">
+  <link rel="stylesheet" href="./assets/css/operations.css">
+  <script defer src="./assets/vendor/lucide.min.js"></script>
+</head>
+<body>
+  <main id="access" class="login-layout">
+    <section class="intro" aria-labelledby="title">
+      <div class="brand">VEHÍCULO.IOT</div>
+      <h1 id="title">Plataforma de gestión y control IoT</h1>
+      <p class="muted">Control remoto, monitoreo en tiempo real y administración de vehículos.</p>
+    </section>
+    <section class="panel login-panel" aria-labelledby="sign-in">
+      <h2 id="sign-in">Iniciar sesión</h2>
+      <p class="muted">Accede con tu cuenta de administrador o usuario.</p>
+      <form id="login" class="login-form" method="post" action="/api/auth/login">
+        <fieldset id="credentials">
+          <label for="email">Correo electrónico</label>
+          <input id="email" name="email" type="email" autocomplete="username" required maxlength="190">
+          <label for="password">Contraseña</label>
+          <div class="password-field">
+            <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="128">
+            <button id="show-password" type="button" aria-label="Mostrar contraseña" aria-pressed="false"><i data-lucide="eye" aria-hidden="true"></i></button>
+          </div>
+        </fieldset>
+        <button id="submit" class="primary" type="submit">Ingresar</button>
+        <button id="guest" class="secondary" type="button">Continuar como invitado</button>
+        <p id="message" class="message" role="alert" hidden></p>
+      </form>
+    </section>
+  </main>
+  <div id="platform" hidden>
+  <header class="topbar">
+    <a class="brand" href="./">VEHÍCULO<span>.IOT</span></a>
+    <nav id="navigation" aria-label="Navegación principal" hidden>
+      <button type="button" data-page="home">Inicio</button>
+      <button type="button" data-page="control">Control</button>
+      <button type="button" data-page="monitoring">Monitoreo</button>
+      <button type="button" data-page="vehicles">Mis vehículos</button>
+      <button type="button" data-page="administration" hidden>Administración</button>
+      <button type="button" data-page="catalog">Catálogo</button>
+    </nav>
+    <div class="topbar-unit" id="unit-selector"><label for="unit">Unidad seleccionada</label><select id="unit" disabled></select></div>
+    <div class="connectivity" aria-label="Conectividad">
+      <span>API <b id="api-status">—</b></span>
+      <span>RDS <b id="db-status">—</b></span>
+      <span>WSS <b id="socket">Desconectado</b></span>
+      <span>Vehículo físico <b id="hardware-status">Sin verificar</b></span>
+    </div>
+    <span id="identity">Verificando acceso…</span>
+    <button id="logout" type="button" hidden>Cerrar sesión</button>
+  </header>
+  <main class="workspace">
+    <section id="home" class="panel" hidden><h1>Inicio</h1><p id="home-message" class="muted"></p></section>
+    <section id="vehicles-area" class="panel" hidden><h1>Mis vehículos</h1><div id="my-vehicles" class="catalog-grid"></div></section>
+    <div id="operator" hidden>
+    <div class="method-tabs" role="group" aria-label="Método de control">
+      <button type="button" data-method="manual" aria-controls="panel-manual" aria-pressed="true"><i data-lucide="gamepad-2" aria-hidden="true"></i>Joystick</button>
+      <button type="button" data-method="vision" aria-controls="panel-vision" aria-pressed="false"><i data-lucide="hand" aria-hidden="true"></i>Gestos</button>
+      <button type="button" data-method="sensor" aria-controls="panel-sensor" aria-pressed="false"><i data-lucide="smartphone" aria-hidden="true"></i>Giroscopio</button>
+      <button type="button" data-method="voice" aria-controls="panel-voice" aria-pressed="false"><i data-lucide="mic" aria-hidden="true"></i>Voz</button>
+    </div>
+    <div class="workgrid">
+      <section id="control" aria-label="Métodos de control">
+        <section id="context" class="panel context" aria-label="Operación">
+          <div class="operation-actions">
+            <button id="arm" type="button" disabled>Habilitar órdenes reales</button>
+            <button class="stop" id="stop" type="button" disabled>DETENER</button>
+          </div>
+          <p id="notice" role="status"></p>
+        </section>
+        <p id="practice-error" class="panel" role="alert" hidden></p>
+        <div id="panel-manual" class="practice"></div>
+        <div id="panel-vision" class="practice" hidden></div>
+        <div id="panel-sensor" class="practice" hidden></div>
+        <div id="panel-voice" class="practice" hidden></div>
+      </section>
+      <section class="twin panel" aria-labelledby="twin-title">
+        <div class="twin-head">
+          <div><h1 id="twin-title">Gemelo digital</h1><small class="eyebrow" id="twin-unit">Sin unidad seleccionada</small></div>
+          <span class="tag" id="pose">Pose estimada</span>
+        </div>
+        <div id="scene" class="scene">
+          <img id="fallback" src="./assets/images/excavadora.webp" alt="Referencia visual de la excavadora">
+        </div>
+        <div class="twin-footer">
+          <span>Control <strong id="mode-label">Bloqueado</strong></span>
+          <span>Comando <strong id="reported">—</strong></span>
+          <button id="reset-pose" type="button">Restablecer vista</button>
+        </div>
+      </section>
+    </div>
+    </div>
+    <details class="panel" id="monitor" hidden>
+      <summary class="monitor-head">
+        <strong id="monitor-title">Actividad e historial</strong>
+        <span>Último comando <b id="summary-requested">—</b></span>
+        <span>WSS <b id="summary-wss">—</b></span>
+        <span>Confirmación <b id="summary-confirmed">—</b></span>
+        <i data-lucide="chevron-down" class="monitor-chevron" aria-hidden="true"></i>
+      </summary>
+      <div class="monitor-body">
+        <p id="monitored-unit" class="muted">—</p>
+        <div class="monitor-stats">
+          <div><small>Último comando solicitado</small><strong id="requested">—</strong></div>
+          <div><small>Confirmación del dispositivo</small><strong id="last">—</strong></div>
+          <div><small>Respuesta de control</small><strong id="control-wss">—</strong></div>
+          <div><small>Dispositivo físico</small><strong id="connected">—</strong></div>
+        </div>
+        <p class="muted">Actualización <time id="updated">—</time></p>
+        <h3>Últimos 10 movimientos registrados</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th scope="col">Código</th><th scope="col">Comando</th><th scope="col">Fecha y hora</th><th scope="col">Origen</th></tr></thead>
+          <tbody id="history"></tbody>
+        </table></div>
+        <p id="empty" class="muted">Sin registros consultados</p>
+      </div>
+    </details>
+    <section id="admin" class="panel" hidden>
+      <h1>Administración</h1>
+      <div class="table-wrap"><table><thead><tr><th>ID</th><th>Unidad</th><th>Modelo</th><th>Dispositivo</th></tr></thead>
+        <tbody id="inventory"></tbody></table></div>
+      <details id="inventory-editor"><summary>Editar unidad autorizada</summary><form id="unit-form" class="resource-form">
+        <label>Nombre <input name="nombre" required maxlength="80"></label>
+        <label>Modelo <input name="modelo" maxlength="80"></label>
+        <label>Descripción <input name="descripcion" maxlength="255"></label>
+        <label>Microcontrolador <input name="microcontrolador" maxlength="50"></label>
+        <button type="submit">Guardar unidad</button>
+      </form><p id="unit-result" role="status"></p></details>
+    </section>
+    <section id="demos-area" class="panel" hidden>
+      <h2 id="demos-title">Mis demostraciones</h2>
+      <div id="user-demos"></div>
+      <form id="demo-form" class="resource-form">
+        <label>Nombre <input name="nombre" required maxlength="80"></label>
+        <label>Descripción <input name="descripcion" maxlength="255"></label>
+        <button type="submit">Crear demostración</button>
+      </form>
+      <p id="demo-result" role="status"></p>
+    </section>
+    <section id="catalog-area" class="panel" hidden>
+      <h1>Catálogo de vehículos IoT</h1>
+      <div id="catalog" class="catalog-grid"></div>
+      <p id="exhibition-status" class="muted" role="status"></p>
+      <a id="back-to-access" href="./">Volver al acceso</a>
+    </section>
+  </main>
+  </div>
+  <footer>Desarrollado por Diana Laura González Rivera · 2026.</footer>
+  <script type="module" src="./assets/js/app.js"></script>
+</body>
+</html>

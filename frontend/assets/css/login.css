@@ -1,0 +1,46 @@
+body { min-height: 100svh; display: flex; flex-direction: column; }
+body:has(#platform[hidden]) {
+  background:
+    radial-gradient(ellipse at 16% 36%, #20305766, transparent 42%),
+    radial-gradient(ellipse at 88% 67%, #4c1d6966, transparent 50%), var(--bg);
+}
+
+.login-layout {
+  width: min(calc(100% - 40px), 1100px);
+  margin: auto;
+  padding-block: clamp(32px, 9vh, 96px);
+  display: grid;
+  gap: clamp(28px, 7vw, 86px);
+  align-items: center;
+}
+
+.intro .brand { display: block; margin-bottom: 22px; color: var(--cyan); letter-spacing: .14em; font-weight: 850; }
+.intro h1 {
+  max-width: 13ch; font-family: 'Space Grotesk', sans-serif; line-height: 1.02;
+  font-size: clamp(2.4rem, 5vw, 4rem); font-weight: 700; letter-spacing: -.045em;
+  margin: 0 0 20px;
+}
+.intro p { max-width: 43ch; margin: 0; line-height: 1.65; }
+.login-panel { box-shadow: 0 22px 76px #0004; }
+.login-panel h2 { margin: 0 0 8px; font-size: clamp(1.55rem, 3vw, 2rem); font-weight: 750; }
+.login-panel > p { margin-bottom: 24px; }
+.login-form, .login-form fieldset { display: grid; gap: 10px; min-width: 0; }
+.login-form label { font-size: .9rem; margin-top: 3px; }
+.login-form input { min-height: 48px; }
+.login-form .primary { margin-top: 8px; }
+.login-form .primary:hover:not(:disabled) { background: #7e28c5; }
+.login-form .secondary {
+  justify-self: center; border: 1px solid #776888; color: var(--text);
+  background: transparent; padding: 8px 16px; margin-top: 6px;
+}
+.login-form .secondary:hover { border-color: var(--cyan); color: var(--cyan); }
+.password-field { position: relative; }
+.password-field input { padding-inline-end: 52px; }
+.password-field button {
+  position: absolute; inset-inline-end: 3px; top: 2px; width: 45px;
+  display: grid; place-items: center; color: var(--muted); background: transparent; border: 0;
+}
+.message { color: #ff95ad; margin: 0; }
+@media (min-width: 740px) {
+  .login-layout { grid-template-columns: 1.14fr 1fr; }
+}

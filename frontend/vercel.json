@@ -1,0 +1,56 @@
+{
+  "cleanUrls": true,
+  "redirects": [
+    {
+      "source": "/plataforma",
+      "destination": "/",
+      "permanent": false
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/acceso-disponible",
+      "destination": "https://vehiculoo-iot.duckdns.org/plataforma/"
+    },
+    {
+      "source": "/backend-health",
+      "destination": "https://vehiculoo-iot.duckdns.org/health"
+    },
+    {
+      "source": "/api/catalogo",
+      "destination": "https://vehiculoo-iot.duckdns.org/api/catalogo"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(self), microphone=(self), accelerometer=(self), gyroscope=(self), geolocation=()"
+        }
+      ]
+    },
+    {
+      "source": "/assets/vendor/mediapipe/wasm/(.*)\\.wasm",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/wasm"
+        }
+      ]
+    }
+  ]
+}

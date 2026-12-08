@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+.vercel/
+node_modules/
+__pycache__/
+*.pyc
+*.pem
+*.key
+*.sql.gz
+test-results/
