@@ -68,4 +68,5 @@ export function mountLogin({ loggedIn, showCatalog }) {
   });
 
   guest.addEventListener('click', showCatalog);
+  submit.disabled = false;
 }

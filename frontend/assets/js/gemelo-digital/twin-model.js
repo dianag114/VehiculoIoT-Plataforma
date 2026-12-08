@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three/three.module.js';
 import {dimensions as d,palette as p} from './twin-dimensions.js';
 // Geometría 5.4 de dianag114/practica_5.4@bd51589, en metros. Frente +X, vertical +Y.
 export function createTwinModel(){

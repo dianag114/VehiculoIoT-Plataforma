@@ -299,3 +299,7 @@ th { color: #ccbcdf; }
 .camera-frame { position: relative; margin-bottom: 12px; }
 .camera-frame video, .camera-frame canvas { width: 100%; transform: scaleX(-1); }
 .camera-frame canvas { position: absolute; inset: 0; }
+.connectivity [data-tone="neutral"] { color: var(--muted); }
+.connectivity [data-tone="error"] { color: #ff97ae; }
+.connectivity [data-tone="ok"] { color: #72e5aa; }
+#catalog-area h1 { text-wrap: balance; }

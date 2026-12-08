@@ -8,4 +8,3 @@ export const settings = {
   pulse: 500,
   reconnectDelays: [1000, 2000, 4000]
 };
-

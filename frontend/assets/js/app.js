@@ -39,7 +39,12 @@ let lockedSession = false;
 
 const telemetry = {
   requested: '—', result: '—', confirmed: '—',
-  unit: '—', api: '—', rds: '—', wss: '—',
+  unit: '—', api: 'Verificando', rds: 'Sin verificar', wss: 'Desconectado',
+};
+const connectionIndicators = new Set(['api', 'rds', 'wss']);
+const connectionTone = {
+  Disponible: 'ok', Conectado: 'ok', 'No disponible': 'error', Error: 'error',
+  Desconectado: 'neutral', 'No autorizado': 'error',
 };
 const cells = {
   requested: 'requested', result: 'control-wss', confirmed: 'last',
@@ -48,7 +53,11 @@ const cells = {
 
 function update(values) {
   Object.assign(telemetry, values);
-  for (const [key, id] of Object.entries(cells)) $(id).textContent = telemetry[key];
+  for (const [key, id] of Object.entries(cells)) {
+    const element = $(id);
+    element.textContent = telemetry[key];
+    if (connectionIndicators.has(key)) element.dataset.tone = connectionTone[telemetry[key]] ?? 'neutral';
+  }
   for (const key of ['requested', 'wss', 'confirmed']) $('summary-' + key).textContent = telemetry[key];
   mounted.get(method)?.update?.();
 }
@@ -147,7 +156,7 @@ function expireSession() {
   rows('inventory', [], []);
   rows('history', [], []);
   update({ unit: '—', requested: '—', result: '—', confirmed: '—', wss: '—' });
-  location.replace('./index.html?sesion=expirada');
+  location.replace('./?sesion=expirada');
 }
 
 async function verifyAccess(checkUnits = false) {
@@ -221,10 +230,10 @@ async function refreshMonitor(generation = epoch) {
   try {
     const [state, history] = await Promise.all([api.state(id), api.history(id)]);
     if (generation !== epoch) return;
-    deviceReady = Number(state.conectado) === 1;
+    deviceReady = [1, '1', true].includes(state.conectado);
     if (!deviceReady && armed) emergencyStop();
     setHardware(deviceReady ? 'Conectado según backend' :
-      Number(state.conectado) === 0 ? 'Desconectado' : 'Sin verificar');
+      [0, '0', false].includes(state.conectado) ? 'Desconectado' : 'Sin verificar');
     $('updated').textContent = state.fecha_actualizacion || 'Fecha sin reportar';
     rows('history', history.slice(0, 10), ['codigo', 'comando', 'fecha_hora', 'origen']);
     $('empty').textContent = history.length ? '' : 'Sin movimientos registrados';
@@ -579,6 +588,7 @@ function putUnits(data) {
 
 function setHardware(status) {
   $('hardware-status').textContent = status;
+  $('hardware-status').dataset.tone = status === 'Conectado según backend' ? 'ok' : 'neutral';
   $('connected').textContent = status;
 }
 
@@ -628,7 +638,7 @@ $('arm').addEventListener('click', async () => {
     const [configuration, state] = await Promise.all([api.mode(), api.state(id)]);
     if (current !== connectionEpoch || transition) return;
     serverAllowsReal = configuration?.modo === 'REAL';
-    deviceReady = Number(state?.conectado) === 1;
+    deviceReady = [1, '1', true].includes(state?.conectado);
     refreshControls();
     if (!ready()) return;
   } catch (error) {
@@ -673,11 +683,11 @@ $('logout').addEventListener('click', async () => {
     epoch += 1;
     closeMonitoring();
     resources.clear();
-    location.replace('./index.html');
+    location.replace('./');
   } catch (error) {
     if (error.status === 401) return expireSession();
     transition = false;
-      refreshControls();
+    refreshControls();
     notice(error.message);
   }
 });

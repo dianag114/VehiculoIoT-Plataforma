@@ -16,8 +16,8 @@ body:has(#platform[hidden]) {
 
 .intro .brand { display: block; margin-bottom: 22px; color: var(--cyan); letter-spacing: .14em; font-weight: 850; }
 .intro h1 {
-  max-width: 13ch; font-family: 'Space Grotesk', sans-serif; line-height: 1.02;
-  font-size: clamp(2.4rem, 5vw, 4rem); font-weight: 700; letter-spacing: -.045em;
+  max-width: 16ch; text-wrap: balance; font-family: 'Space Grotesk', sans-serif; line-height: 1.02;
+  font-size: clamp(2.4rem, 4.8vw, 3.7rem); font-weight: 700; letter-spacing: -.045em;
   margin: 0 0 20px;
 }
 .intro p { max-width: 43ch; margin: 0; line-height: 1.65; }

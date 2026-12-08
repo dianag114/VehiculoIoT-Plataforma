@@ -38,8 +38,10 @@ export function monitorChannel(id,onEvent,onStatus=()=>{}){
   const openingTimeout=setTimeout(()=>socket.close(),9000);
   socket.onopen=()=>{clearTimeout(openingTimeout);onStatus('Conectado');};
   socket.onmessage=e=>{try{const data=JSON.parse(e.data);if (data.id_vehiculo == null || Number(data.id_vehiculo) === Number(id)) onEvent(data);}catch{}};
-  socket.onerror=()=>onStatus('Error WSS');
-  socket.onclose=()=>{clearTimeout(openingTimeout);onStatus('Desconectado');};
+  socket.onclose = event => {
+    clearTimeout(openingTimeout);
+    onStatus(event.code === 1008 ? 'No autorizado' : 'Desconectado');
+  };
   return () => {
     clearTimeout(openingTimeout);
     socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;

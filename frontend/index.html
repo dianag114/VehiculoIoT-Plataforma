@@ -32,7 +32,7 @@
             <button id="show-password" type="button" aria-label="Mostrar contraseña" aria-pressed="false"><i data-lucide="eye" aria-hidden="true"></i></button>
           </div>
         </fieldset>
-        <button id="submit" class="primary" type="submit">Ingresar</button>
+        <button id="submit" class="primary" type="submit" disabled>Ingresar</button>
         <button id="guest" class="secondary" type="button">Continuar como invitado</button>
         <p id="message" class="message" role="alert" hidden></p>
       </form>
@@ -51,8 +51,8 @@
     </nav>
     <div class="topbar-unit" id="unit-selector"><label for="unit">Unidad seleccionada</label><select id="unit" disabled></select></div>
     <div class="connectivity" aria-label="Conectividad">
-      <span>API <b id="api-status">—</b></span>
-      <span>RDS <b id="db-status">—</b></span>
+      <span>API <b id="api-status">Verificando</b></span>
+      <span>RDS <b id="db-status">Sin verificar</b></span>
       <span>WSS <b id="socket">Desconectado</b></span>
       <span>Vehículo físico <b id="hardware-status">Sin verificar</b></span>
     </div>

@@ -40,6 +40,10 @@
         {
           "key": "Permissions-Policy",
           "value": "camera=(self), microphone=(self), accelerometer=(self), gyroscope=(self), geolocation=()"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' wss://vehiculoo-iot.duckdns.org"
         }
       ]
     },
