@@ -2,7 +2,7 @@
   "name": "vehiculoiot-plataforma-tests",
   "private": true,
   "scripts": {
-    "test": "node tests/verify-static.mjs && node tests/ui.cjs && node tests/operational-ui.cjs",
+    "test": "python3 tests/deploy-alias.py && node tests/verify-static.mjs && node tests/ui.cjs && node tests/operational-ui.cjs",
     "test:live": "node tests/live-api.mjs"
   },
   "devDependencies": {

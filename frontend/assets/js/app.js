@@ -521,6 +521,7 @@ async function showMethod(next) {
     $('panel-' + tab.dataset.method).hidden = !active;
   }
   const panel = $('panel-' + next);
+  $('practice-status').hidden = mounted.has(next);
   if (!mounted.has(next) && !panel.dataset.loading) {
     panel.dataset.loading = 'true';
     try {
@@ -530,11 +531,13 @@ async function showMethod(next) {
     } catch (error) {
       console.error(error);
       if (method === next) {
-        $('practice-error').textContent = 'No se pudo cargar el panel. Selecciona el método para volver a intentarlo.';
+        $('practice-error').textContent = 'No se pudo cargar el panel: ' + error.message +
+          '. Selecciona la modalidad para reintentar.';
         $('practice-error').hidden = false;
       }
     } finally {
       delete panel.dataset.loading;
+      if (method === next) $('practice-status').hidden = true;
     }
   }
   update({});

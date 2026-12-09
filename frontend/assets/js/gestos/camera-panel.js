@@ -22,6 +22,7 @@ export function mount(root, bridge) {
     close.disabled = calibrate.disabled = framing.disabled = true;
     video.hidden = canvas.hidden = true;
     $('camera-placeholder').hidden = false;
+    $('landmark-info').textContent = 'Sin manos detectadas.';
     $('left-hand').textContent = $('right-hand').textContent = '—';
     $('gesture-candidate').textContent = 'La detección aparecerá aquí.';
     $('calibration-status').textContent = 'Postura sin calibrar';
@@ -80,6 +81,11 @@ export function mount(root, bridge) {
         }),
         onReset: () => { calibrationRequested = false; },
         onFrame(hands) {
+          const count = hands.length;
+          $('landmark-info').textContent = count
+            ? (count === 1 ? '1 mano' : count + ' manos') + ' · ' +
+              hands.reduce((total, hand) => total + hand.landmarks.length, 0) + ' puntos detectados'
+            : 'Sin manos detectadas.';
           for (const [side, name] of [['left', 'Izquierda'], ['right', 'Derecha']]) {
             $(side + '-hand').textContent = hands.some(hand => hand.side === (name === "Izquierda" ? "Left" : "Right")) ? 'Detectada' : '—';
           }

@@ -27,9 +27,11 @@ export function mount(root, bridge) {
       ? labels[commandKeys.voice[proposal]]
       : 'Usa una orden exacta de la guía.';
     if (spoken && proposal === 'detener') {
+      const allowed = bridge.canPropose(proposal);
       bridge.stop();
       proposal = undefined;
-      $('control-message').textContent = 'Se solicitó DETENER.';
+      $('control-message').textContent = allowed ? 'Se solicitó DETENER al control central.'
+        : 'DETENER reconocido · envío físico bloqueado.';
     } else {
       $('control-message').textContent = proposal
         ? 'La orden requiere confirmación y autorización.'
@@ -63,11 +65,19 @@ export function mount(root, bridge) {
     if (!active) clearInterval(clock);
   }
 
+  function clearProposal() {
+    proposal = undefined;
+    $('transcript').textContent = 'La instrucción reconocida aparecerá aquí.';
+    $('proposal-tag').textContent = 'Sin propuesta';
+    $('proposal-display').textContent = 'Esperando una instrucción.';
+    $('control-message').textContent = 'Selecciona una instrucción. Los movimientos requieren autorización.';
+    update();
+  }
+
   function cancelRecording() {
     const session = recording;
     recording = undefined;
-    session?.abort();
-    recordingState(false);
+    try { session?.abort(); } finally { recordingState(false); }
   }
 
   $('record').addEventListener('click', () => {
@@ -78,6 +88,7 @@ export function mount(root, bridge) {
       return;
     }
     voice.stop();
+    clearProposal();
     $('voice-error').hidden = true;
     const session = new SpeechRecognition();
     session.lang = 'es-MX';
@@ -134,7 +145,7 @@ export function mount(root, bridge) {
     if (voice.enabled) {
       bridge.stop();
       voice.stop();
-    } else void voice.start();
+    } else { clearProposal(); void voice.start(); }
   }
   mic.addEventListener('click', toggle);
   wakeSwitch.addEventListener('click', toggle);
@@ -160,5 +171,5 @@ export function mount(root, bridge) {
     proposal = undefined;
     update();
   });
-  return { update, deactivate() { voice.stop(); cancelRecording(); proposal = undefined; update(); } };
+  return { update, deactivate() { voice.stop(); cancelRecording(); clearProposal(); } };
 }

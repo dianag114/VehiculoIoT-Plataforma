@@ -253,11 +253,6 @@ th { color: #ccbcdf; }
   .topbar .connectivity { order: 3; }
   .topbar select, .context select { max-width: min(100%, 58vw); font-size: .78rem; }
 }
-@media (max-width: 859px) and (min-height: 360px) {
-  .workgrid { --practice-scroll-offset: calc(clamp(78px, 20dvh, 170px) + 109px); }
-  .twin { position: sticky; top: 0; z-index: 3; }
-  .context { scroll-margin-top: var(--practice-scroll-offset); }
-}
 @media (max-width: 430px) {
   .topbar, .context { column-gap: 8px; }
   .topbar #identity { font-size: .74rem; }

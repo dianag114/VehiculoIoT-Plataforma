@@ -15,7 +15,7 @@ export function createJoystick(stick, knob, onChange) {
   let pointer = null;
   let heldKey = null;
   let active = null;
-  let enabled = true;
+
 
   function update(command, x = 0, y = 0, notify = true) {
     const scale = 0.27 * stick.clientWidth / Math.max(1, Math.hypot(x, y));
@@ -23,14 +23,16 @@ export function createJoystick(stick, knob, onChange) {
     stick.dataset.active = Boolean(command);
     if (command === active) return;
     active = command;
-    if (notify) onChange(command);
+    if (notify) onChange(command, pointer !== null || heldKey !== null);
   }
 
   function reset(notify = true) {
     const id = pointer;
     pointer = heldKey = null;
     if (id !== null && stick.hasPointerCapture(id)) stick.releasePointerCapture(id);
+    const wasNeutral = active === null;
     update(null, 0, 0, notify);
+    if (notify && wasNeutral && id !== null) onChange(null, false);
   }
 
   function move(event) {
@@ -42,7 +44,7 @@ export function createJoystick(stick, knob, onChange) {
   }
 
   stick.addEventListener('pointerdown', (event) => {
-    if (!enabled || pointer !== null || heldKey || event.button !== 0) return;
+    if (!event.isPrimary || pointer !== null || heldKey || event.button !== 0) return;
     event.preventDefault();
     stick.focus({ preventScroll: true });
     pointer = event.pointerId;
@@ -59,9 +61,9 @@ export function createJoystick(stick, knob, onChange) {
   }
   stick.addEventListener('keydown', (event) => {
     const direction = directions[event.key];
-    if (!enabled || !direction || pointer !== null) return;
+    if (!direction || pointer !== null) return;
     event.preventDefault();
-    if (event.repeat) return;
+    if (event.repeat || heldKey) return;
     heldKey = event.key;
     update(direction.command, direction.x, direction.y);
   });
@@ -72,16 +74,8 @@ export function createJoystick(stick, knob, onChange) {
     }
   });
   stick.addEventListener('blur', () => {
-    if (heldKey) reset();
+    if (heldKey || pointer !== null) reset();
   });
 
-  return {
-    reset,
-    enable(value) {
-      enabled = value;
-      stick.setAttribute('aria-disabled', String(!value));
-      stick.tabIndex = value ? 0 : -1;
-      if (!value) reset(false);
-    },
-  };
+  return { reset, holding: () => pointer !== null || heldKey !== null };
 }

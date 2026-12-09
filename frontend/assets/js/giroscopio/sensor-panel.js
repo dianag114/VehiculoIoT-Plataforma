@@ -11,7 +11,7 @@ export function mount(host, bridge) {
   const enable = $('enable');
   const calibrationStatus = $('calibration');
   const gesture = $('gesture');
-  const requested = $('requested');
+  const requested = $('sensor-requested');
   const fields = ['alpha', 'beta', 'gamma', 'x', 'y', 'z', 'gx', 'gy', 'gz'];
   function showReading(field, value, unit) {
     $('reading-' + field).textContent = Number.isFinite(value) ? value.toFixed(1) + unit : '—';
@@ -109,6 +109,7 @@ export function mount(host, bridge) {
         calibration.length = motionFrames.length = 0;
         recalibrate = false;
       }
+      if (!sample) status.textContent = 'Lecturas de orientación recibidas';
       sample = reading;
       for (const field of fields.slice(0, 3)) showReading(field, reading[field], '°');
       $('phone').style.transform = 'rotateX(' + -reading.beta + 'deg) rotateZ(' + reading.gamma + 'deg)';
@@ -162,7 +163,7 @@ export function mount(host, bridge) {
       if (run !== controller) return;
       lastReading = performance.now();
       $('calibrate').disabled = enable.disabled = false;
-      status.textContent = 'Sensores activos';
+      status.textContent = 'Esperando las primeras lecturas…';
       watchdog = setInterval(() => {
         if (performance.now() - lastReading < (neutral ? settings.freshness : 2200)) return;
         bridge.stop();

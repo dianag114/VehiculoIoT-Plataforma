@@ -13,7 +13,7 @@ El proyecto `vehiculoiot-plataforma` del equipo `daiana11` publica desde `main` 
 ## EC2
 
 1. Recuperar el código que importa Uvicorn y confirmar el sistema operativo y el proxy. `deploy/inspect-ec2.ps1` y `deploy/inspect-ec2.sh` muestran servicios y listeners sin imprimir credenciales.
-2. Verificar que EC2 esté en ejecución y que DuckDNS coincida con la IP pública vigente. Desde EC2, comprobar la aplicación en el puerto que usa el proxy y la ruta pública `/health`. Tras recuperar EC2, la salud responde HTTP 200. La ruta estática de acceso autenticado sigue devolviendo HTTP 404.
+2. Verificar que EC2 esté en ejecución y que DuckDNS coincida con la IP pública vigente. Desde EC2, comprobar la aplicación en el puerto que usa el proxy y la ruta pública `/health`. Tras recuperar EC2, la salud responde HTTP 200. La ruta estática de acceso autenticado responde HTTP 200.
 3. Confirmar y conservar el proxy activo. Crear una revisión estática separada para `/plataforma/`. El proxy debe entregar HTML, JS, MJS y WASM con MIME correcto y mantener accesibles HTTPS, REST y WSS. Validar su configuración antes de recargarla.
 4. Probar inicio y cierre con una cuenta autorizada en el origen AWS. Revisar roles, asignación de unidades y rechazo de acceso cruzado en servidor. Confirmar la operación de Vercel como entrada pública y el paso al acceso autenticado en AWS.
 5. Restaurar la revisión estática anterior o el mapeo previo de la ruta si falla una comprobación. Revalidar HTTPS, API, WSS y RDS antes de promover la revisión. La reversión de frontend no modifica la base.
@@ -28,7 +28,7 @@ Antes de una prueba física, comprobar el firmware, el watchdog, la caducidad, l
 
 La instancia operativa declarada usa Ubuntu 26.04.1, Nginx y `vehiculo-iot-wss.service` en `127.0.0.1:8012`. El sitio `/plataforma/` ya sirve la revisión anterior. No requiere repetir los cambios de MIME. El script sólo conmuta los archivos estáticos.
 
-Ejecuta en la terminal **de Ubuntu EC2** y sustituye `REV` con el SHA definitivo de GitHub comunicado en la entrega.
+Una vez autorizada la promoción, ejecuta un solo bloque en la terminal **de Ubuntu EC2** con el SHA de GitHub que se haya validado.
 
 ```bash
 REV=COMMIT_PUBLICADO_DE_40_CARACTERES
@@ -43,6 +43,6 @@ rm -f -- "$archivo"
 test "$resultado" -eq 0
 ```
 
-Se verifica el objeto Git del SHA solicitado y se extraen `index.html` y `assets/`. La primera ejecución ajusta únicamente los alias o raíces que apuntan a `a1e2ac4.KlItQLGx` para usar `/var/www/vehiculoiot/current`. Conserva el archivo anterior, valida Nginx antes de recargar y mantiene la revisión anterior instalada. Las siguientes ejecuciones sólo actualizan el enlace. Una falla en los recursos, MIME, comparación de bytes o salud activa la reversión.
+Se verifica el objeto Git del SHA solicitado y se extraen `index.html` y `assets/`. Actualiza sólo `alias /var/www/vehiculoiot/releases/<SHA>/` dentro de `location ^~ /plataforma/`. Antes de cambiarlo, comprueba que el HTML servido coincide con ese directorio. Conserva un respaldo de la configuración y valida Nginx antes de recargar. Una falla en el HTML, las vistas parciales, CSS, módulos, recursos 3D, tipos MIME o salud restaura el archivo anterior y recarga Nginx si corresponde.
 
 La prueba se realiza con HTTPS local conservando el hostname. El script no reinicia FastAPI, no toca MySQL y no modifica los bloques de API o WSS. Si se necesita una reversión después de una publicación exitosa, se puede volver a ejecutar el script con el SHA de una revisión publicada por él.

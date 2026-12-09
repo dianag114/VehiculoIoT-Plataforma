@@ -14,15 +14,17 @@
         <article class="panel joystick-panel" aria-labelledby="joystick-title">
           <div class="panel-head"><h3 id="joystick-title">Joystick</h3><span id="stick-state" class="short-state">Neutral</span></div>
           <div class="stick-space">
-            <div id="joystick" class="joystick" role="group" tabindex="0" aria-labelledby="joystick-title" aria-describedby="joystick-help" aria-disabled="false">
+            <div id="joystick" class="joystick" role="group" tabindex="0" aria-labelledby="joystick-title" aria-describedby="joystick-help">
               <span class="stick-cross" aria-hidden="true"></span>
-              <i data-lucide="chevron-up"></i><i data-lucide="chevron-right"></i>
-              <i data-lucide="chevron-down"></i><i data-lucide="chevron-left"></i>
+              <i class="arrow up" data-lucide="chevron-up"></i><i class="arrow right" data-lucide="chevron-right"></i>
+              <i class="arrow down" data-lucide="chevron-down"></i><i class="arrow left" data-lucide="chevron-left"></i>
               <span id="knob" class="knob" aria-hidden="true"></span>
             </div>
           </div>
-          <p id="joystick-help" class="muted">Arrastra o usa las flechas. Al soltar, se solicita DETENER.</p>
+          <p id="joystick-help" class="muted">Arrastra o usa las flechas. Si se envió una orden, al soltar se solicita DETENER.</p>
 
+          <p id="manual-availability" class="muted">Entrada disponible · envío físico bloqueado.</p>
+          <p id="manual-feedback" class="muted" role="status">Sin entrada de movimiento.</p>
         </article>
         <article class="panel actions-panel" aria-labelledby="buttons-title">
           <div class="panel-head"><h3 id="buttons-title">Botones de movimiento</h3></div>

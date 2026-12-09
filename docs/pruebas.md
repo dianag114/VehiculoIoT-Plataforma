@@ -1,6 +1,6 @@
 # Matriz de pruebas
 
-Estados actualizados para la recuperación visual y la instalación operativa de Ubuntu. Las pruebas aisladas interceptan tráfico y ejercitan sólo el frontend. El [diagnóstico](auditoria.md) conserva resultados históricos y actuales.
+Estados actualizados para la revisión candidata de mandos y Ubuntu. Consulta la [bitácora de aceptación](aceptacion-candidata.md) para las acciones, resultados y límites. Las pruebas aisladas interceptan tráfico y ejercitan sólo el frontend. El [diagnóstico](auditoria.md) conserva resultados históricos y actuales.
 
 | N.º | Caso | Estado | Evidencia o dependencia |
 |---:|---|---|---|
@@ -24,14 +24,14 @@ Estados actualizados para la recuperación visual y la instalación operativa de
 | 18 | DEMOS comerciales | Bloqueada | Requiere cuenta de prueba, AWS disponible y verificación de autorización y persistencia. |
 | 19 | DEMOS privadas | Bloqueada | Requiere cuenta de prueba, AWS disponible y verificación de autorización y persistencia. |
 | 20 | Auditoría | Bloqueada | Requiere cuenta de prueba, AWS disponible y verificación de autorización y persistencia. |
-| 21 | Persistencia en RDS | Bloqueada | FastAPI confirma que accede a RDS. La evidencia de una escritura y su lectura posterior requiere una cuenta autorizada y un registro de prueba. |
+| 21 | Persistencia en RDS | Bloqueada | El backend informa conexión de base de datos. Quedan pendientes el destino MySQL real y una escritura autorizada con lectura posterior. |
 | 22 | Catálogo real | Aprobada | HTTP 200 con cuatro modelos y tres entradas de exhibición. La visita pública carga los datos reales en escritorio, tablet y teléfono. |
 | 23 | Disponibilidad de unidades | Bloqueada | La exhibición y los detalles públicos están visibles. FastAPI indica que la prueba física está deshabilitada y no informa disponibilidad reservable. |
 | 24 | Reserva temporal | Bloqueada | Faltan el contrato backend y las pruebas reales de la sesión temporal y las reservas. |
 | 25 | Exclusión de reservas simultáneas | Bloqueada | Faltan el contrato backend y las pruebas reales de la sesión temporal y las reservas. |
 | 26 | Expiración | Bloqueada | Faltan el contrato backend y las pruebas reales de la sesión temporal y las reservas. |
 | 27 | Liberación segura | Bloqueada | Faltan el contrato backend y las pruebas reales de la sesión temporal y las reservas. |
-| 28 | Bloqueo de comandos no autorizados | Bloqueada | La UI bloqueó órdenes. Falta verificar autorización del servidor con sesiones reales. |
+| 28 | Bloqueo de comandos no autorizados | Bloqueada | Durante la interacción de joystick, botones, giroscopio y voz, el transporte de prueba recibió cero órdenes. La autorización de escritura con una sesión real queda pendiente. |
 | 29 | HTTPS real | Aprobada | Los endpoints públicos respondieron mediante HTTPS con validación TLS desde Cloud. La inspección directa del certificado del origen queda pendiente. |
 | 30 | API AWS | Aprobada | /health, /docs, /openapi.json y /api/catalogo respondieron HTTP 200. OpenAPI anuncia 25 rutas HTTP. |
 | 31 | Diagnóstico de RDS | Aprobada | /health respondió HTTP 200 con rds=conectado. La auditoría directa del esquema permanece pendiente. |
@@ -42,10 +42,10 @@ Estados actualizados para la recuperación visual y la instalación operativa de
 | 36 | Ausencia de repetición de comandos antiguos | Bloqueada | Requiere sesión válida, contrato WSS activo y dispositivo cuando corresponda. |
 | 37 | Bloqueo de suscripciones cruzadas | Bloqueada | Requiere sesión válida, contrato WSS activo y dispositivo cuando corresponda. |
 | 38 | Manejo de desconexiones | Bloqueada | Se probó la interfaz en indisponibilidad HTTP y el cierre WSS aislado. Falta pérdida de comunicación real. |
-| 39 | Joystick | Bloqueada | Requiere FastAPI activo, firmware desplegado y prueba física supervisada. |
-| 40 | Gestos | Bloqueada | Requiere FastAPI activo, firmware desplegado y prueba física supervisada. |
-| 41 | Giroscopio | Bloqueada | Requiere FastAPI activo, firmware desplegado y prueba física supervisada. |
-| 42 | Voz | Bloqueada | Requiere FastAPI activo, firmware desplegado y prueba física supervisada. |
+| 39 | Joystick | Parcial | Comprobados ratón, teclado y táctil desde la interfaz sin órdenes. Falta verificar acción física supervisada. |
+| 40 | Gestos | Parcial | MediaPipe ejecutó inferencia con vídeo de prueba y la pista se liberó al cerrar. Falta cámara física y acción física supervisada. |
+| 41 | Giroscopio | Parcial | Eventos de prueba, calibración, lectura, interpretación y desactivación. Falta medir con sensores físicos y vehículo. |
+| 42 | Voz | Parcial | Ruki y transcripción verificados con un reconocedor interceptado. Pendientes el proveedor de voz real, Gemini y el vehículo. |
 | 43 | DEMO COMPLETA | Bloqueada | Requiere FastAPI activo, firmware desplegado y prueba física supervisada. |
 | 44 | DETENER | Bloqueada | Requiere FastAPI activo, firmware desplegado y prueba física supervisada. |
 | 45 | Cancelación de DEMO | Bloqueada | Requiere FastAPI activo, firmware desplegado y prueba física supervisada. |
@@ -66,7 +66,7 @@ Estados actualizados para la recuperación visual y la instalación operativa de
 | 60 | Accesibilidad | Pendiente | Verificadas etiquetas, controles y presencia de foco visible. Falta recorrido integral con tecnologías de asistencia. |
 | 61 | Ausencia de errores importantes en consola | Aprobada | No hubo errores JavaScript no controlados en las rutas de interfaz probadas. |
 | 62 | Rendimiento | Pendiente | Verificada la carga separada de 3D y recursos WASM. Falta medir rendimiento en dispositivos reales. |
-| 63 | Carga del modelo 3D | Aprobada | Prueba aislada de Three.js con WebGL. Persiste el mismo canvas al cambiar de modalidad. |
+| 63 | Carga del modelo 3D | Aprobada | Prueba de Three.js con WebGL: gesto de arrastre, zoom, restablecimiento y un canvas persistente entre modalidades. |
 | 64 | Permisos de cámara y micrófono | Pendiente | Probada visualización de controles. MediaPipe cargó MJS, WASM y TASK e inició el detector con cámara de prueba. Pendientes: cámara física, una y dos manos, y micrófono físico. |
 | 65 | Compatibilidad sensorial | Pendiente | Falta un teléfono Android y un iPhone con sensores habilitados. |
 

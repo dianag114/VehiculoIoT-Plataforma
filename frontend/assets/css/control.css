@@ -642,3 +642,7 @@ footer {
       url("../images/excavadora.webp");
   }
 }
+
+.control-button[data-pressed="true"] { border-color: #cf8efa; background: #36204d; }
+.control-button { touch-action: none; }
+#manual-feedback { min-height: 2.6em; }

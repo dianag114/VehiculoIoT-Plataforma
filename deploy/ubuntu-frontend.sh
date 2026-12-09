@@ -10,7 +10,6 @@ revision=${1:-}
 }
 site=/etc/nginx/sites-available/vehiculo
 base=/var/www/vehiculoiot
-current=$base/current
 release=$base/releases/$revision
 host=vehiculoo-iot.duckdns.org
 upstream=https://github.com/dianag114/VehiculoIoT-Plataforma.git
@@ -23,36 +22,24 @@ nginx -t
 systemctl is-active --quiet nginx
 systemctl is-active --quiet "$service"
 [[ -f $site && ! -L $site ]]
-[[ ! -e $current || -L $current ]]
-previous=$(readlink "$current" || :)
 scratch=$(mktemp -d)
 staging=$(mktemp -d "$base/releases/.frontend.XXXXXXXX")
-pending="$base/.current.$BASHPID"
 backup=''
 changed_config=0
-changed_link=0
 reload_required=0
-
-point_current() {
-  ln -s -- "$1" "$pending"
-  mv -Tf -- "$pending" "$current"
-}
 
 finish() {
   code=$?
   trap - EXIT
   set +e
   if (( code )); then
-    printf 'Falló la publicación; restaurando la referencia y configuración previas.\n' >&2
-    if (( changed_link )); then
-      if [[ -n $previous ]]; then point_current "$previous"; else rm -f -- "$current"; fi
-    fi
+    printf 'Falló la publicación; restaurando el alias anterior si se había cambiado.\n' >&2
     if (( changed_config )); then
       cp -a -- "$backup" "$site.restore.$BASHPID" && mv -Tf -- "$site.restore.$BASHPID" "$site"
     fi
     if (( reload_required )); then nginx -t && systemctl reload nginx || printf 'Revisa el respaldo %s\n' "$backup" >&2; fi
   fi
-  rm -f -- "$pending" "$site.new.$BASHPID"
+  rm -f -- "$site.new.$BASHPID"
   [[ -z $staging ]] || rm -rf -- "$staging"
   rm -rf -- "$scratch"
   exit "$code"
@@ -86,34 +73,50 @@ else
   staging=''
 fi
 
-# Cambia una sola vez las directivas estáticas que apuntan a la revisión confirmada.
-# Se rechaza una instalación distinta para preservar rutas ajenas.
-python3 - "$site" "$scratch/site-next" <<'PY'
+# Edita una sola directiva en la ubicación estática. Deja intactos el rewrite,
+# las ubicaciones API/WSS y cualquier otro alias del sitio.
+python3 - "$site" "$scratch/site-next" "$release" "$scratch/previous" <<'PY'
 from pathlib import Path
 import re
 import sys
 
-source, target = map(Path, sys.argv[1:])
-content = source.read_text()
-old = re.compile(r'^([ \t]*(?:alias|root)[ \t]+)/var/www/vehiculoiot/releases/a1e2ac4\.KlItQLGx(?=[/;\s])', re.M)
-stable = re.compile(r'^[ \t]*(?:alias|root)[ \t]+/var/www/vehiculoiot/current(?=[/;\s])', re.M)
-updated, count = old.subn(r'\g<1>/var/www/vehiculoiot/current', content)
-if count == 0 and not stable.search(content):
-    sys.exit('No se encontró el alias de la revisión confirmada ni la referencia estable.')
-if '/var/www/vehiculoiot/releases/a1e2ac4.KlItQLGx' in updated:
-    sys.exit('La revisión anterior aparece fuera de alias/root. Examina la configuración antes de continuar.')
-target.write_text(updated)
+source, target, release, previous = sys.argv[1:]
+content = Path(source).read_bytes()
+location = rb"^[ \t]*location[ \t]+\^~[ \t]+/plataforma/[ \t]*\{[^\r\n]*\r?\n"
+end = rb"^[ \t]*}[ \t]*(?:\#[^\r\n]*)?\r?$"
+pattern = re.compile(location + rb"(?P<body>.*?)" + end, re.M | re.S)
+blocks = list(pattern.finditer(content))
+if len(blocks) != 1 or re.search(rb"[{}]", blocks[0]["body"]):
+    sys.exit("La ubicación estática de /plataforma/ no coincide con la estructura esperada.")
+block = blocks[0]
+alias = re.compile(
+    rb"^[ \t]*alias[ \t]+(?P<path>/var/www/vehiculoiot/releases/[a-f0-9]{40}/)"
+    rb"[ \t]*;[ \t]*(?:\#[^\r\n]*)?\r?$",
+    re.M,
+)
+directives = list(alias.finditer(block["body"]))
+if len(directives) != 1:
+    sys.exit("Se esperaba exactamente un alias directo a una revisión SHA en /plataforma/.")
+old = directives[0]
+start, stop = (block.start("body") + i for i in old.span("path"))
+replacement = (release + "/").encode()
+updated = content[:start] + replacement + content[stop:]
+Path(target).write_bytes(updated)
+Path(previous).write_bytes(old["path"])
 PY
 
-point_current "$release"
-changed_link=1
+# Verifica también que el alias anterior corresponde a lo que sirve este Nginx.
+previous=$(cat "$scratch/previous")
+cmp -- "${previous}index.html" "$scratch/page-before"
 if ! cmp -s "$site" "$scratch/site-next"; then
   backup=$(mktemp "$site.before-frontend.XXXXXXXX")
   cp -a -- "$site" "$backup"
-  cp -a -- "$site" "$site.new.$BASHPID"
-  cat "$scratch/site-next" > "$site.new.$BASHPID"
+  cp -- "$scratch/site-next" "$site.new.$BASHPID"
+  chown --reference="$site" -- "$site.new.$BASHPID"
+  chmod --reference="$site" -- "$site.new.$BASHPID"
   mv -Tf -- "$site.new.$BASHPID" "$site"
   changed_config=1
+  cmp -- "$scratch/site-next" "$site"
   nginx -t
   reload_required=1
   systemctl reload nginx
@@ -128,7 +131,14 @@ verify() {
 
 verify '' index.html text/html
 verify index.html index.html text/html
-verify assets/css/operations.css assets/css/operations.css text/css
+for style in operations control gestos giroscopio voz practicas; do
+  verify "assets/css/$style.css" "assets/css/$style.css" text/css
+done
+for view in control gestos giroscopio voz; do
+  verify "assets/views/$view.html" "assets/views/$view.html" text/html
+done
+verify assets/js/control/modalities.js assets/js/control/modalities.js application/javascript
+verify assets/js/control/manual-panel.js assets/js/control/manual-panel.js application/javascript
 verify assets/js/core/config.js assets/js/core/config.js application/javascript
 verify assets/vendor/mediapipe/vision_bundle.mjs assets/vendor/mediapipe/vision_bundle.mjs application/javascript
 verify assets/vendor/mediapipe/wasm/vision_wasm_internal.wasm assets/vendor/mediapipe/wasm/vision_wasm_internal.wasm application/wasm
@@ -148,4 +158,4 @@ systemctl is-active --quiet nginx
 systemctl is-active --quiet "$service"
 printf 'Publicado %s en https://%s/plataforma/\n' "$revision" "$host"
 [[ -z $backup ]] || printf 'Configuración anterior: %s\n' "$backup"
-printf 'Referencia anterior: %s\n' "${previous:-/var/www/vehiculoiot/releases/a1e2ac4.KlItQLGx}"
+printf 'Alias anterior: %s\n' "$previous"

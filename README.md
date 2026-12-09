@@ -47,3 +47,5 @@ Administrador y usuario dependen de `/api/me` y acceden a las unidades que les d
 [Recuperación visual](docs/recuperacion-visual.md) · [Auditoría](docs/auditoria.md) · [Despliegue y reversión](docs/despliegue.md) · [Pruebas](docs/pruebas.md)
 
 Desarrollado por Diana Laura González Rivera · 2026.
+
+[Recuperación privada del backend activo](docs/recuperar-backend.md).
