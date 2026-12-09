@@ -23,3 +23,7 @@ Reproducción de las pruebas: `CHROMIUM_PATH=/usr/bin/chromium REQUIRE_LIVE_CATA
 Los recortes del mando muestran una dirección interpretada y el envío bloqueado, sin datos de cuenta ni sesión. [Escritorio](evidencias/candidata/mando-vista-escritorio.png) · [Móvil](evidencias/candidata/mando-vista-movil.png).
 
 Se detectó que el gemelo con posición fija durante el desplazamiento móvil podía cubrir el joystick. La candidata deja el gemelo en el flujo normal de móvil y conserva la posición fija en escritorio. La prueba de Chromium verifica cuál elemento recibe el toque en el centro del joystick.
+
+## Integración con el backend recuperado
+
+El ZIP del servicio confirmó que el modo del operador es `wss`. Las pruebas aisladas usan ese valor y el formato de catálogo WSS con nombre e identificador. La habilitación física sigue condicionada a la verificación de firmware. La navegación administrativa incluye modelos, asignaciones, reservas vigentes y auditoría. Playwright verificó el envío con CSRF del formulario de modelos y la lectura de auditoría mediante un interceptor. El backend candidato se valida y entrega por separado en privado. La publicación web por sí sola no instala sus rutas administrativas en Ubuntu.

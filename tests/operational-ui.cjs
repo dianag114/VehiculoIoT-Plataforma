@@ -152,6 +152,7 @@ async function verifyRole(browser, role) {
   }
   const errors = [];
   const writes = [];
+  let createdModel = null;
   const websocketRequests = [];
   const orderFrames = [];
   let failVoiceStyle = mobile;
@@ -171,7 +172,7 @@ async function verifyRole(browser, role) {
         const message = JSON.parse(raw);
         if (message.tipo === 'orden') orderFrames.push(message);
         if (message.tipo === 'catalogo') socket.send(JSON.stringify({
-          request_id: message.request_id, comandos: [{ id_comando: 90, codigo: 9 }, { id_comando: 91, codigo: 1 }],
+          request_id: message.request_id, comandos: [{ id_comando: 90, nombre: 'DETENER' }, { id_comando: 91, nombre: 'AVANZAR' }],
         }));
       });
     } else socket.close({ code: 1008, reason: 'Prueba WSS aislada' });
@@ -196,6 +197,11 @@ async function verifyRole(browser, role) {
     const json = (status, data) => route.fulfill({ status, contentType: 'application/json', json: data });
     if (route.request().method() !== 'GET') {
       writes.push(path);
+      if (path === '/api/administracion/modelos' && role === 'ADMINISTRADOR') {
+        assert.equal(route.request().headers()['x-csrf-token'], 'csrf-fixture');
+        createdModel = { id: 72, ...route.request().postDataJSON() };
+        return json(201, createdModel);
+      }
       if (path === '/api/auth/logout') {
         assert.equal(route.request().headers()['x-csrf-token'], 'csrf-fixture');
         active = false;
@@ -203,15 +209,18 @@ async function verifyRole(browser, role) {
       }
       return json(405, {});
     }
+    if (path === '/api/control/modo' && role !== 'USUARIO') return json(404, { detail: 'Control WSS no disponible' });
     if (path === '/api/me') {
       authReads += 1;
       return active ? json(200, { rol: role, nombre: 'Cuenta de prueba', csrf: 'csrf-fixture',
-        unidades_control: [fixtureId], control_habilitado: true }) : json(401, { detail: 'Sesión vencida' });
+        unidades_control: role === 'USUARIO' ? [fixtureId] : [], control_habilitado: role === 'USUARIO' }) : json(401, { detail: 'Sesión vencida' });
     }
     const responses = {
       '/health': { api: 'disponible', rds: 'conectado' },
-      '/api/control/modo': { modo: 'REAL' },
+      '/api/control/modo': { modo: 'wss' },
       '/api/catalogo': { modelos: [] },
+      '/api/administracion/modelos': createdModel ? [createdModel] : [],
+      '/api/administracion/auditoria': [{ accion: 'GUARDAR_MODELO', recurso: 'modelo/72' }],
       '/api/vehiculos': [{ id_vehiculo: fixtureId, nombre: 'Unidad de prueba' }],
       [unitPrefix + '/comandos']: [{ id_comando: 90, codigo: 9, activo: 1 }, { id_comando: 91, codigo: 1, activo: 1 }],
       [unitPrefix + '/estado']: { conectado: 1, fecha_actualizacion: new Date().toISOString() },
@@ -224,8 +233,18 @@ async function verifyRole(browser, role) {
 
   await page.context().grantPermissions(['camera'], { origin: host });
   await page.goto(host + '/plataforma/');
-  if (role === 'ADMINISTRADOR') await page.getByRole('heading', { name: 'Dashboard empresarial' }).waitFor();
-  else await page.getByRole('heading', { name: 'Mis vehículos' }).waitFor();
+  if (role === 'ADMINISTRADOR') {
+    await page.getByRole('heading', { name: 'Dashboard empresarial' }).waitFor();
+    await page.getByRole('button', { name: 'Modelos', exact: true }).click();
+    const section = page.locator('[data-admin-view="models"]');
+    await section.getByLabel('Nombre', { exact: true }).fill('Modelo de prueba');
+    await section.getByRole('button', { name: 'Crear modelo' }).click();
+    await section.getByRole('button', { name: 'Guardar modelo' }).waitFor();
+    assert.equal(createdModel.nombre, 'Modelo de prueba');
+    await page.getByRole('button', { name: 'Auditoría', exact: true }).click();
+    await page.getByRole('cell', { name: 'GUARDAR_MODELO' }).waitFor();
+    await page.getByRole('button', { name: 'Inventario', exact: true }).click();
+  } else await page.getByRole('heading', { name: 'Mis vehículos' }).waitFor();
   await capture('inicio');
   await page.getByRole('button', { name: 'Control', exact: true }).click();
   await page.getByRole('heading', { name: 'Joystick' }).waitFor();
@@ -312,7 +331,8 @@ async function verifyRole(browser, role) {
   await page.getByRole('button', { name: 'Cerrar sesión' }).click();
   await page.getByRole('heading', { name: 'Iniciar sesión' }).waitFor();
   assert.deepEqual(orderFrames, []);
-  assert.deepEqual(writes, ['/api/auth/logout']);
+  assert.deepEqual(writes, role === 'ADMINISTRADOR'
+    ? ['/api/administracion/modelos', '/api/auth/logout'] : ['/api/auth/logout']);
   assert.ok(websocketRequests.some(url => new URL(url).pathname === '/ws/monitoreo/' + fixtureId));
   assert.ok(authReads > 0);
   assert.deepEqual(errors, []);

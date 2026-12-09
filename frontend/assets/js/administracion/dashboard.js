@@ -1,10 +1,12 @@
+import { mountAdministrativeResources } from './management.js';
 import { api } from '../core/api-client.js';
 
-export function mountDashboard(root, { selected }) {
+export function mountDashboard(root, { selected, user }) {
   const metrics = root.querySelector('#admin-metrics');
   const views = [...root.querySelectorAll('[data-admin-view]')];
   const tabs = [...root.querySelectorAll('[data-admin-tab]')];
   let commandRead = 0;
+  const resources = mountAdministrativeResources(views, user);
 
   function updateMetrics(models, units, exhibition) {
     const entries = [
@@ -46,6 +48,7 @@ export function mountDashboard(root, { selected }) {
     for (const view of views) view.hidden = view.dataset.adminView !== tab;
     for (const item of tabs) item.setAttribute('aria-pressed', String(item === button));
     if (tab === 'commands') void refreshCommands();
+    void resources.show(tab);
   });
 
   return {

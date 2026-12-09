@@ -193,8 +193,8 @@ export function mountResources({ selected, user, refresh, onDenied }) {
           if (activo === undefined) throw new Error('La API no informó si esta demostración está activa.');
           return write(pathFor('demos', demo.id_demo), 'PUT', { ...descriptionFields(values), activo });
         }, demos)),
-        movements, button('Eliminar demostración', () => {
-          if (!confirm('¿Eliminar esta demostración?')) return;
+        movements, button('Desactivar demostración', () => {
+          if (!confirm('¿Desactivar esta demostración?')) return;
           void action($('demo-result'), () => write(pathFor('demos', demo.id_demo), 'DELETE'), demos);
         }));
         details.addEventListener('toggle', () => {

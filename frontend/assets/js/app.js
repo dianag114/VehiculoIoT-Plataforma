@@ -73,7 +73,7 @@ const resources = mountResources({
   },
 });
 
-const dashboard = mountDashboard($('admin'), { selected: () => selected });
+const dashboard = mountDashboard($('admin'), { selected: () => selected, user: () => user });
 
 function rows(target, items, fields) {
   $(target).replaceChildren(...items.map(item => {
@@ -643,7 +643,7 @@ async function startSession(profile) {
   void health();
   try {
     const configuration = await api.mode().catch(() => null);
-    serverAllowsReal = configuration?.modo === 'REAL';
+    serverAllowsReal = configuration?.modo === 'wss';
     await loadUnits();
   } catch (error) {
     if (error.status === 401) expireSession();
@@ -666,7 +666,7 @@ $('arm').addEventListener('click', async () => {
   try {
     const [configuration, state] = await Promise.all([api.mode(), api.state(id)]);
     if (current !== connectionEpoch || transition) return;
-    serverAllowsReal = configuration?.modo === 'REAL';
+    serverAllowsReal = configuration?.modo === 'wss';
     deviceReady = [1, '1', true].includes(state?.conectado);
     refreshControls();
     if (!ready()) return;
