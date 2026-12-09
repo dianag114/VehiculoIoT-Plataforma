@@ -28,6 +28,9 @@ export function controlChannel(id, onStatus = ()=>{}) {
     });
   }
   return {catalog:()=>request({tipo:'catalogo'}),status:id=>request({tipo:'estado',id}),
+    demoStart: (id_demo, csrf) => request({ tipo: 'demo_iniciar', id_demo, csrf }),
+    demoStatus: id => request({ tipo: 'demo_estado', id }),
+    demoCancel: (id, csrf) => request({ tipo: 'demo_cancelar', id, csrf }),
     order:(command,csrf,key=crypto.randomUUID())=>request({tipo:'orden',id_comando:command,csrf,clave:key}),
     close:()=>{closed=true;clearTimeout(openingTimeout);fail();socket.close();},isReady:()=>ready};
 }

@@ -67,6 +67,10 @@ function update(values) {
 const notice = message => { $('notice').textContent = message; };
 const resources = mountResources({
   selected: () => selected, user: () => user, refresh: loadUnits,
+  demoAvailable: () => armed && ready() && !activeOrder && !stopOrder,
+  demoStart: id => channel.demoStart(id, user.csrf),
+  demoStatus: id => channel.demoStatus(id),
+  demoCancel: id => channel.demoCancel(id, user.csrf),
   onDenied(error, unit) {
     if (error.status === 401) expireSession();
     if (error.status === 403 && !lockedSession && unit === selected) void verifyAccess(true);
@@ -113,6 +117,7 @@ function refreshControls() {
   notice(armed ? 'Control habilitado.' : blockers.length ? blockers.join(' · ') + '.' : 'Control desarmado.');
   $('stop').disabled = !armed && !physicalNeedsStop;
   mounted.get(method)?.update?.();
+  resources.updateDemoButtons();
 }
 
 function disarm() {

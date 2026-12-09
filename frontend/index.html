@@ -134,6 +134,9 @@
       <div class="admin-metrics" id="admin-metrics" aria-label="Datos de la empresa"></div>
       <div class="admin-tabs" role="group" aria-label="Recursos administrativos">
         <button type="button" data-admin-tab="inventory" aria-pressed="true">Inventario</button>
+        <button type="button" data-admin-tab="customers" aria-pressed="false">Clientes</button>
+        <button type="button" data-admin-tab="commercialStock" aria-pressed="false">Disponibilidad</button>
+        <button type="button" data-admin-tab="commercialAssignments" aria-pressed="false">Historial comercial</button>
         <button type="button" data-admin-tab="models" aria-pressed="false">Modelos</button>
         <button type="button" data-admin-tab="assignments" aria-pressed="false">Asignaciones</button>
         <button type="button" data-admin-tab="reservations" aria-pressed="false">Reservas</button>
@@ -162,6 +165,9 @@
         <p id="unit-create-result" role="status"></p>
       </details>
       </section>
+      <section data-admin-view="customers" hidden><h2>Clientes comerciales</h2><div data-admin-records></div></section>
+      <section data-admin-view="commercialStock" hidden><h2>Disponibilidad de unidades</h2><div data-admin-records></div></section>
+      <section data-admin-view="commercialAssignments" hidden><h2>Historial comercial</h2><div data-admin-records></div></section>
       <section data-admin-view="models" hidden><h2>Modelos</h2><div data-admin-records></div></section>
       <section data-admin-view="assignments" hidden><h2>Asignaciones</h2><div data-admin-records></div></section>
       <section data-admin-view="reservations" hidden><h2>Reservas</h2><div data-admin-records></div></section>
@@ -171,6 +177,7 @@
     <section id="demos-area" class="panel" hidden>
       <h2 id="demos-title">Mis demostraciones</h2>
       <div id="user-demos"></div>
+      <button type="button" id="demo-complete">Crear DEMO COMPLETA</button>
       <form id="demo-form" class="resource-form">
         <label>Nombre <input name="nombre" required maxlength="80"></label>
         <label>Descripción <input name="descripcion" maxlength="255"></label>

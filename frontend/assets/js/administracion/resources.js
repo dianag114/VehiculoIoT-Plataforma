@@ -34,9 +34,41 @@ function descriptionFields(values) {
   return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim() || null]));
 }
 
-export function mountResources({ selected, user, refresh, onDenied }) {
+export function mountResources({ selected, user, refresh, onDenied, demoAvailable, demoStart, demoStatus, demoCancel }) {
   const demoHost = $('user-demos');
   let loaded = 0;
+  let activeDemo;
+  let startingDemo = false;
+  const reportDemo = result => {
+    $('demo-result').textContent = result.estado + ' · ' + result.confirmados + '/' + result.total;
+  };
+  function updateDemoButtons() {
+    for (const button of demoHost.querySelectorAll('[data-demo-start]')) {
+      button.disabled = Boolean(activeDemo || startingDemo) || !demoAvailable();
+    }
+  }
+  async function runDemo(demo, unit) {
+    if (activeDemo || startingDemo || !demoAvailable()) return;
+    startingDemo = true;
+    updateDemoButtons();
+    try {
+      let result = await demoStart(Number(demo.id_demo));
+      activeDemo = result.id;
+      reportDemo(result);
+      while (result.estado === 'DEMO_ACTIVA' && selected() === unit && activeDemo === result.id) {
+        await new Promise(resolve => setTimeout(resolve, 400));
+        if (selected() !== unit || activeDemo !== result.id) break;
+        result = await demoStatus(result.id);
+        reportDemo(result);
+      }
+    } catch (error) {
+      $('demo-result').textContent = error.message;
+    } finally {
+      activeDemo = undefined;
+      startingDemo = false;
+      updateDemoButtons();
+    }
+  }
   const readDemo = (demo, unit) => Promise.all([
     api.commands(unit.id_vehiculo), request(pathFor('demos', demo.id_demo) + '/movimientos'),
   ]);
@@ -194,8 +226,18 @@ export function mountResources({ selected, user, refresh, onDenied }) {
         const play = document.createElement('button');
         play.type = 'button';
         play.textContent = 'Ejecutar DEMO';
-        play.disabled = true;
-        play.title = 'Requiere la coordinación física de DEMOS en FastAPI.';
+        play.dataset.demoStart = '';
+        play.disabled = Boolean(activeDemo || startingDemo) || !demoAvailable();
+        play.addEventListener('click', () => void runDemo(demo, unit));
+        const cancel = button('Cancelar ejecución', async () => {
+          if (!activeDemo || selected() !== unit) return;
+          try {
+            reportDemo(await demoCancel(activeDemo));
+            activeDemo = undefined;
+          } catch (error) {
+            $('demo-result').textContent = error.message;
+          }
+        });
         const details = document.createElement('details');
         const summary = document.createElement('summary');
         summary.textContent = 'Editar demostración y movimientos';
@@ -215,7 +257,7 @@ export function mountResources({ selected, user, refresh, onDenied }) {
         details.addEventListener('toggle', () => {
           if (details.open && !movements.childNodes.length) void showMovements(movements, demo, unit, generation);
         });
-        article.append(title, description, play, details);
+        article.append(title, description, play, cancel, details);
         demoHost.append(article);
       }
     } catch (error) {
@@ -223,6 +265,13 @@ export function mountResources({ selected, user, refresh, onDenied }) {
       onDenied(error, unit);
     }
   }
+
+  $('demo-complete').addEventListener('click', () => {
+    const unit = selected();
+    if (!unit) return;
+    void action($('demo-result'), () => write('/api/demos/completa/' +
+      encodeURIComponent(unit.id_vehiculo), 'POST'), demos);
+  });
 
   submitForm($('unit-form'), async values => {
     const unit = selected();
@@ -267,5 +316,5 @@ export function mountResources({ selected, user, refresh, onDenied }) {
     $('inventory-editor').hidden = true;
   }
 
-  return { demos, clear };
+  return { demos, updateDemoButtons, clear };
 }

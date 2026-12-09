@@ -1,4 +1,5 @@
-import { api } from '../core/api-client.js';
+import { API_BASE } from '../core/config.js';
+import { api, request } from '../core/api-client.js';
 
 function productMedia(entry) {
   const figure = document.createElement('div');
@@ -34,7 +35,7 @@ function showProduct(entry, exhibition, available) {
   dialog.showModal();
 }
 
-export function renderCards(target, entries, empty, { commercial = false, exhibition = false, available = false, onOperate } = {}) {
+export function renderCards(target, entries, empty, { commercial = false, exhibition = false, available = false, onOperate, onReserve } = {}) {
   target.replaceChildren(...entries.map(entry => {
     const article = document.createElement('article');
     const title = document.createElement('h3');
@@ -55,7 +56,7 @@ export function renderCards(target, entries, empty, { commercial = false, exhibi
     }
     if (commercial) {
       addAction('Ver detalles', () => showProduct(entry, exhibition, available));
-      if (exhibition) addAction('Probar vehículo');
+      if (exhibition) addAction('Reservar exhibición', entry.disponible && onReserve ? () => onReserve(entry) : null);
     }
     if (onOperate) {
       addAction('Controlar', () => onOperate(entry, 'control'));
@@ -80,13 +81,46 @@ export async function loadCatalog() {
     if (!Array.isArray(catalog.modelos)) throw new Error('Catálogo inválido');
     renderCards(target, catalog.modelos, 'Sin modelos publicados.', { commercial: true });
     const units = Array.isArray(catalog.exhibicion) ? catalog.exhibicion : [];
+    const local = location.origin === API_BASE;
+    const [availability, reservation] = local ? await Promise.all([
+      request('/api/exhibicion/disponibilidad').catch(() => []),
+      request('/api/exhibicion/reserva').catch(() => null),
+    ]) : [[], null];
+    if (local) {
+      for (const unit of units) {
+        unit.disponible = availability.some(record => record.unidad === unit.id_vehiculo && record.disponible);
+      }
+    }
+    async function reserve(entry) {
+      try {
+        await request('/api/exhibicion/' + encodeURIComponent(entry.id_vehiculo) + '/reserva', { method: 'POST' });
+        await loadCatalog();
+      } catch (error) { status.textContent = error.message; }
+    }
     renderCards(entries, units, 'Sin unidades publicadas.', {
       commercial: true, exhibition: true, available: catalog.prueba_fisica_habilitada === true,
+      onReserve: local && !reservation ? reserve : null,
     });
     exhibition.hidden = units.length === 0;
     status.textContent = catalog.prueba_fisica_habilitada === false
       ? 'La prueba física está deshabilitada.'
       : 'Consulta la disponibilidad de pruebas con el administrador.';
+    if (reservation) {
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.textContent = 'Cancelar mi reserva';
+      cancel.addEventListener('click', async () => {
+        cancel.disabled = true;
+        try {
+          const { csrf } = await api.me();
+          await request('/api/exhibicion/reserva', { method: 'DELETE', csrf });
+          await loadCatalog();
+        } catch (error) { status.textContent = error.message; }
+      });
+      status.textContent = 'Reserva de exhibición vigente hasta ' +
+        new Date(reservation.vence).toLocaleTimeString('es-MX') + '. Movimiento físico bloqueado. ';
+      status.append(cancel);
+    }
   } catch {
     target.textContent = 'El catálogo temporalmente no está disponible.';
     entries.replaceChildren();
