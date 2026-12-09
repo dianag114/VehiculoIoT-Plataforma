@@ -1,27 +1,69 @@
 import { SensorManager } from './sensor-manager.js';
-import { calibrate, orientation } from './orientation-engine.js';
+import { calibrate, orientation, calibrateCabin, cabinOrientation } from './orientation-engine.js';
 import { bucketSample, calibrateBucket, ShakeEngine } from './shake-engine.js';
 import { settings } from './config.js';
 
 export function mount(host, bridge) {
-  host.innerHTML = `<h2>Giroscopio</h2>
-    <p class="muted">Sostén el teléfono en posición vertical y mantenlo quieto para calibrar.</p>
-    <button type="button">Activar sensores</button>
-    <p class="muted input-status" role="status"></p>
-    <output aria-label="Inclinación" class="muted"></output>`;
-  const button = host.querySelector('button');
-  const output = host.querySelector('output');
-  const status = host.querySelector('[role=status]');
+  const $ = id => host.getElementById(id);
+  const button = $('activate');
+  const status = $('sensor');
+  const mode = $('sensor-mode');
+  const enable = $('enable');
+  const calibrationStatus = $('calibration');
+  const gesture = $('gesture');
+  const requested = $('requested');
+  const fields = ['alpha', 'beta', 'gamma', 'x', 'y', 'z', 'gx', 'gy', 'gz'];
+  function showReading(field, value, unit) {
+    $('reading-' + field).textContent = Number.isFinite(value) ? value.toFixed(1) + unit : '—';
+  }
+  let held = false;
+  let recalibrate = false;
+  function release() {
+    if (held) bridge.stop();
+    held = false;
+    enable.dataset.held = 'false';
+  }
+  enable.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    held = true;
+    enable.dataset.held = 'true';
+    enable.setPointerCapture(event.pointerId);
+  });
+  for (const event of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur']) {
+    enable.addEventListener(event, release);
+  }
+  enable.addEventListener('keydown', event => {
+    if (event.key !== ' ' && event.key !== 'Enter') return;
+    event.preventDefault();
+    held = true;
+    enable.dataset.held = 'true';
+  });
+  enable.addEventListener('keyup', release);
+  function requestCalibration() {
+    release();
+    recalibrate = true;
+    calibrationStatus.textContent = 'Esperando una postura estable…';
+  }
+  $('calibrate').addEventListener('click', requestCalibration);
+  mode.addEventListener('change', requestCalibration);
+  $('deactivate').addEventListener('click', () => { bridge.stop(); deactivate(); });
   let run;
   let watchdog;
+  enable.disabled = true;
 
   function deactivate(text = 'Sensores apagados') {
     run?.abort();
     run = undefined;
     clearInterval(watchdog);
-    button.textContent = 'Activar sensores';
+    release();
+    button.disabled = false;
+    $('calibrate').disabled = $('deactivate').disabled = enable.disabled = true;
     status.textContent = text;
-    output.textContent = '';
+    calibrationStatus.textContent = 'Postura sin calibrar';
+    for (const field of fields) showReading(field);
+    $('phone').style.transform = '';
+    $('dial').style.transform = '';
+    gesture.textContent = requested.textContent = '—';
   }
 
   button.addEventListener('click', async () => {
@@ -55,29 +97,42 @@ export function mount(host, bridge) {
       if (active === key || time - candidateSince < settings.stability) return;
       if (active !== 'stop') bridge.stop();
       active = key;
-      if (bridge.canPropose(key)) bridge.dispatch(key);
+      gesture.textContent = key;
+      if (held && bridge.canPropose(key) && bridge.dispatch(key)) requested.textContent = key;
     }
 
     const manager = new SensorManager(reading => {
       if (!reading) return;
+      if (recalibrate) {
+        neutral = filtered = bucketReference = undefined;
+        active = candidate = 'stop';
+        calibration.length = motionFrames.length = 0;
+        recalibrate = false;
+      }
       sample = reading;
+      for (const field of fields.slice(0, 3)) showReading(field, reading[field], '°');
+      $('phone').style.transform = 'rotateX(' + -reading.beta + 'deg) rotateZ(' + reading.gamma + 'deg)';
+      if (Number.isFinite(reading.alpha)) $('dial').style.transform = 'rotate(' + reading.alpha + 'deg)';
       lastReading = reading.time;
       if (!neutral) {
         calibration.push(reading);
         while (reading.time - calibration[0].time > 650) calibration.shift();
-        neutral = calibrate(calibration);
-        if (neutral) status.textContent = 'Sensores calibrados';
+        neutral = mode.value === 'cabin' ? calibrateCabin(calibration) : calibrate(calibration);
+        if (neutral) calibrationStatus.textContent = 'Sensores calibrados';
         return;
       }
-      const result = orientation(reading, neutral, filtered, active);
+      if (mode.value === 'bucket') return;
+      const result = mode.value === 'cabin'
+        ? cabinOrientation(reading, neutral, filtered, active)
+        : orientation(reading, neutral, filtered, active);
       filtered = result.filtered;
-      const front = filtered.beta?.toFixed(1) ?? '—';
-      const lateral = filtered.gamma?.toFixed(1) ?? '—';
-      output.textContent = 'Frontal ' + front + '° · Lateral ' + lateral + '°';
-      const key = result.key === 'cabinLeft' || result.key === 'cabinRight' ? 'stop' : result.key;
-      if (active !== 'up' && active !== 'down') propose(key, reading.time);
+      if (active !== 'up' && active !== 'down') propose(result.key, reading.time);
     }, motion => {
-      if (!neutral || !sample || motion.time - sample.time > settings.freshness) return;
+      for (const axis of ['x', 'y', 'z']) {
+        showReading(axis, motion.linear?.[axis], ' m/s²');
+        showReading('g' + axis, motion.gravity?.[axis], ' m/s²');
+      }
+      if (mode.value !== 'bucket' || !neutral || !sample || motion.time - sample.time > settings.freshness) return;
       if (!bucketReference) {
         motionFrames.push(motion);
         while (motionFrames.length > 30) motionFrames.shift();
@@ -89,7 +144,8 @@ export function mount(host, bridge) {
       const { key } = shake.update(acceleration.vertical, motion.time, acceleration);
       if (!key || active !== 'stop') return;
       active = key;
-      if (bridge.canPropose(key)) bridge.dispatch(key);
+      gesture.textContent = key;
+      if (held && bridge.canPropose(key) && bridge.dispatch(key)) requested.textContent = key;
       setTimeout(() => {
         if (run !== controller || active !== key) return;
         bridge.stop();
@@ -98,12 +154,15 @@ export function mount(host, bridge) {
     });
 
     controller.signal.addEventListener('abort', () => manager.stop(), { once: true });
-    button.textContent = 'Desactivar sensores';
+    button.disabled = true;
+    $('deactivate').disabled = false;
     status.textContent = 'Esperando permiso y datos del dispositivo…';
     try {
       await manager.start(controller.signal);
       if (run !== controller) return;
       lastReading = performance.now();
+      $('calibrate').disabled = enable.disabled = false;
+      status.textContent = 'Sensores activos';
       watchdog = setInterval(() => {
         if (performance.now() - lastReading < (neutral ? settings.freshness : 2200)) return;
         bridge.stop();

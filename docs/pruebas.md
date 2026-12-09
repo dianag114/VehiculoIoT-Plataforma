@@ -1,11 +1,11 @@
 # Matriz de pruebas
 
-Estados actualizados el 8 de diciembre de 2026 después de recuperar EC2. Las pruebas aisladas interceptan tráfico y ejercitan sólo el frontend. El [diagnóstico](auditoria.md) conserva resultados históricos y actuales.
+Estados actualizados para la recuperación visual y la instalación operativa de Ubuntu. Las pruebas aisladas interceptan tráfico y ejercitan sólo el frontend. El [diagnóstico](auditoria.md) conserva resultados históricos y actuales.
 
 | N.º | Caso | Estado | Evidencia o dependencia |
 |---:|---|---|---|
-| 1 | Inicio de sesión real de administrador | Bloqueada | FastAPI responde. Faltan la ruta /plataforma/ en EC2 y una cuenta real autorizada. |
-| 2 | Inicio de sesión real de usuario | Bloqueada | FastAPI responde. Faltan la ruta /plataforma/ en EC2 y una cuenta real autorizada. |
+| 1 | Inicio de sesión real de administrador | Bloqueada | La ruta /plataforma/ responde HTTP 200. Falta verificar una sesión real del rol desde Cloud. |
+| 2 | Inicio de sesión real de usuario | Bloqueada | La ruta /plataforma/ responde HTTP 200. Falta verificar una sesión real del rol desde Cloud. |
 | 3 | Credenciales incorrectas | Aprobada | FastAPI volvió a devolver 401 para el origen permitido y datos de prueba inválidos. Vercel recibió 403 por origen. |
 | 4 | Cierre de sesión | Bloqueada | Se comprobó el envío de CSRF y el retorno al acceso en la prueba aislada. |
 | 5 | Expiración | Bloqueada | Requiere cuentas válidas, asignaciones verificadas y API AWS disponible. |
@@ -26,7 +26,7 @@ Estados actualizados el 8 de diciembre de 2026 después de recuperar EC2. Las pr
 | 20 | Auditoría | Bloqueada | Requiere cuenta de prueba, AWS disponible y verificación de autorización y persistencia. |
 | 21 | Persistencia en RDS | Bloqueada | FastAPI confirma que accede a RDS. La evidencia de una escritura y su lectura posterior requiere una cuenta autorizada y un registro de prueba. |
 | 22 | Catálogo real | Aprobada | HTTP 200 con cuatro modelos y tres entradas de exhibición. La visita pública carga los datos reales en escritorio, tablet y teléfono. |
-| 23 | Disponibilidad de unidades | Bloqueada | El catálogo lista tres entradas de exhibición. FastAPI indica que la prueba física está deshabilitada y no informa disponibilidad reservable. |
+| 23 | Disponibilidad de unidades | Bloqueada | La exhibición y los detalles públicos están visibles. FastAPI indica que la prueba física está deshabilitada y no informa disponibilidad reservable. |
 | 24 | Reserva temporal | Bloqueada | Faltan el contrato backend y las pruebas reales de la sesión temporal y las reservas. |
 | 25 | Exclusión de reservas simultáneas | Bloqueada | Faltan el contrato backend y las pruebas reales de la sesión temporal y las reservas. |
 | 26 | Expiración | Bloqueada | Faltan el contrato backend y las pruebas reales de la sesión temporal y las reservas. |
@@ -62,12 +62,12 @@ Estados actualizados el 8 de diciembre de 2026 después de recuperar EC2. Las pr
 | 56 | Historial desplegable | Aprobada | Aislada. Contraído inicialmente y muestra historial al abrirse. |
 | 57 | Ausencia de paneles duplicados | Aprobada | Un historial común y paneles de modalidad sin consolas duplicadas. |
 | 58 | Ausencia de simulación operativa | Aprobada | Sin recorrido de simulación en el HTML integrado y sin datos de catálogo de sustitución. |
-| 59 | Navegación | Aprobada | Navegación pública y prueba aislada de usuario y administrador. |
+| 59 | Navegación | Aprobada | Navegación pública y prueba aislada con entradas diferenciadas: dashboard empresarial y Mis vehículos. |
 | 60 | Accesibilidad | Pendiente | Verificadas etiquetas, controles y presencia de foco visible. Falta recorrido integral con tecnologías de asistencia. |
 | 61 | Ausencia de errores importantes en consola | Aprobada | No hubo errores JavaScript no controlados en las rutas de interfaz probadas. |
 | 62 | Rendimiento | Pendiente | Verificada la carga separada de 3D y recursos WASM. Falta medir rendimiento en dispositivos reales. |
 | 63 | Carga del modelo 3D | Aprobada | Prueba aislada de Three.js con WebGL. Persiste el mismo canvas al cambiar de modalidad. |
-| 64 | Permisos de cámara y micrófono | Pendiente | Probada visualización de controles. Falta comprobar permisos y hardware en navegadores compatibles. |
+| 64 | Permisos de cámara y micrófono | Pendiente | Probada visualización de controles. MediaPipe cargó MJS, WASM y TASK e inició el detector con cámara de prueba. Pendientes: cámara física, una y dos manos, y micrófono físico. |
 | 65 | Compatibilidad sensorial | Pendiente | Falta un teléfono Android y un iPhone con sensores habilitados. |
 
 ## Capturas

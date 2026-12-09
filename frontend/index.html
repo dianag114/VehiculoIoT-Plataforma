@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="./assets/css/theme.css">
   <link rel="stylesheet" href="./assets/css/login.css">
   <link rel="stylesheet" href="./assets/css/operations.css">
+  <link rel="stylesheet" href="./assets/css/administracion.css">
+  <link rel="stylesheet" href="./assets/css/catalogo.css">
   <script defer src="./assets/vendor/lucide.min.js"></script>
 </head>
 <body>
@@ -46,13 +48,14 @@
       <button type="button" data-page="control">Control</button>
       <button type="button" data-page="monitoring">Monitoreo</button>
       <button type="button" data-page="vehicles">Mis vehículos</button>
+      <button type="button" data-page="demos">Mis demostraciones</button>
       <button type="button" data-page="administration" hidden>Administración</button>
       <button type="button" data-page="catalog">Catálogo</button>
     </nav>
     <div class="topbar-unit" id="unit-selector"><label for="unit">Unidad seleccionada</label><select id="unit" disabled></select></div>
     <div class="connectivity" aria-label="Conectividad">
       <span>API <b id="api-status">Verificando</b></span>
-      <span>RDS <b id="db-status">Sin verificar</b></span>
+      <span>Base de datos <b id="db-status">Sin verificar</b></span>
       <span>WSS <b id="socket">Desconectado</b></span>
       <span>Vehículo físico <b id="hardware-status">Sin verificar</b></span>
     </div>
@@ -126,7 +129,14 @@
       </div>
     </details>
     <section id="admin" class="panel" hidden>
-      <h1>Administración</h1>
+      <h1>Dashboard empresarial</h1>
+      <div class="admin-metrics" id="admin-metrics" aria-label="Datos de la empresa"></div>
+      <div class="admin-tabs" role="group" aria-label="Recursos administrativos">
+        <button type="button" data-admin-tab="inventory" aria-pressed="true">Inventario</button>
+        <button type="button" data-admin-tab="commands" aria-pressed="false">Comandos por unidad</button>
+      </div>
+      <section data-admin-view="inventory" aria-labelledby="inventory-title">
+      <h2 id="inventory-title">Inventario</h2>
       <div class="table-wrap"><table><thead><tr><th>ID</th><th>Unidad</th><th>Modelo</th><th>Dispositivo</th></tr></thead>
         <tbody id="inventory"></tbody></table></div>
       <details id="inventory-editor"><summary>Editar unidad autorizada</summary><form id="unit-form" class="resource-form">
@@ -136,6 +146,18 @@
         <label>Microcontrolador <input name="microcontrolador" maxlength="50"></label>
         <button type="submit">Guardar unidad</button>
       </form><p id="unit-result" role="status"></p></details>
+      <details><summary>Registrar unidad</summary>
+        <form id="unit-create" class="resource-form">
+          <label>Nombre <input name="nombre" required maxlength="80"></label>
+          <label>Modelo <input name="modelo" maxlength="80"></label>
+          <label>Descripción <input name="descripcion" maxlength="255"></label>
+          <label>Microcontrolador <input name="microcontrolador" maxlength="50"></label>
+          <button type="submit">Registrar</button>
+        </form>
+        <p id="unit-create-result" role="status"></p>
+      </details>
+      </section>
+      <section data-admin-view="commands" hidden><h2>Comandos por unidad</h2><ul id="admin-commands"></ul></section>
     </section>
     <section id="demos-area" class="panel" hidden>
       <h2 id="demos-title">Mis demostraciones</h2>
@@ -155,6 +177,11 @@
         <div id="exhibition-units" class="catalog-grid"></div>
         <p id="exhibition-status" class="muted" role="status"></p>
       </section>
+      <dialog id="vehicle-details" aria-labelledby="product-title">
+        <h2 id="product-title"></h2>
+        <div id="product-detail-content"></div>
+        <form method="dialog"><button type="submit">Cerrar</button></form>
+      </dialog>
       <a id="back-to-access" href="./">Volver al acceso</a>
     </section>
   </main>

@@ -1,45 +1,164 @@
-import { commandKeys } from '../control/command-catalog.js';
+import { commandKeys, labels } from '../control/command-catalog.js';
 import { WakeVoice } from './wake-voice.js';
 
 const normalize = text => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
   .replace(/[.!?¡¿]/g, '').trim().replace(/\s+/g, ' ');
 
-export function mount(host, bridge) {
-  host.innerHTML = `<h2>Voz</h2>
-    <p class="muted">Di «Ruki» seguido de una orden clara, como «avanzar» o «detener».</p>
-    <button type="button">Activar micrófono</button>
-    <p class="muted input-status" role="status"></p>
-    <output aria-label="Transcripción"></output>`;
-  const status = host.querySelector('[role=status]');
-  const button = host.querySelector('button');
-  const output = host.querySelector('output');
+export function mount(root, bridge) {
+  const $ = id => root.getElementById(id);
+  const voiceStage = $('voice-stage');
+  const mic = $('mic');
+  const wakeSwitch = $('wake-switch');
+  const confirm = $('confirm');
+  let proposal;
+  let recording;
+  let clock;
+
+  function update() {
+    confirm.disabled = !proposal || !bridge.canPropose(proposal);
+  }
+
+  function interpret(text, spoken = false) {
+    const key = normalize(text);
+    $('transcript').textContent = text;
+    proposal = Object.hasOwn(commandKeys.voice, key) ? key : undefined;
+    $('proposal-tag').textContent = proposal ? 'Reconocida' : 'Revisar frase';
+    $('proposal-display').textContent = proposal
+      ? labels[commandKeys.voice[proposal]]
+      : 'Usa una orden exacta de la guía.';
+    if (spoken && proposal === 'detener') {
+      bridge.stop();
+      proposal = undefined;
+      $('control-message').textContent = 'Se solicitó DETENER.';
+    } else {
+      $('control-message').textContent = proposal
+        ? 'La orden requiere confirmación y autorización.'
+        : 'Espera una instrucción válida.';
+    }
+    update();
+  }
+
   const voice = new WakeVoice({
     onStatus(text) {
-      status.textContent = text;
-      button.textContent = voice.enabled ? 'Desactivar micrófono' : 'Activar micrófono';
+      $('voice-caption').textContent = text;
+      $('wake-status').textContent = text;
+      voiceStage.dataset.listening = String(voice.enabled);
+      wakeSwitch.setAttribute('aria-checked', String(voice.enabled));
+      mic.setAttribute('aria-pressed', String(voice.enabled));
+      $('wake-switch-label').textContent = voice.enabled ? 'Desactivar' : 'Activar';
     },
-    onCommand(text) {
-      const key = normalize(text);
-      output.textContent = text;
-      if (!Object.hasOwn(commandKeys.voice, key)) {
-        status.textContent = 'Orden no reconocida.';
-        return;
-      }
-      if (key === 'detener') bridge.stop();
-      else if (bridge.canPropose(key)) bridge.dispatch(key);
-      else status.textContent = 'Orden reconocida. El control físico está bloqueado.';
-    },
+    onCommand: text => interpret(text, true),
     onError(text) {
       bridge.stop();
-      status.textContent = text;
+      $('voice-error').hidden = false;
+      $('voice-error').textContent = text;
     },
   });
 
-  button.addEventListener('click', () => {
+  function recordingState(active) {
+    $('record').disabled = active;
+    $('finish').disabled = $('cancel').disabled = !active;
+    mic.disabled = wakeSwitch.disabled = active;
+    voiceStage.dataset.listening = String(active);
+    if (!active) clearInterval(clock);
+  }
+
+  function cancelRecording() {
+    const session = recording;
+    recording = undefined;
+    session?.abort();
+    recordingState(false);
+  }
+
+  $('record').addEventListener('click', () => {
+    const SpeechRecognition = globalThis.SpeechRecognition ?? globalThis.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      $('voice-error').hidden = false;
+      $('voice-error').textContent = 'Este navegador no ofrece reconocimiento de voz.';
+      return;
+    }
+    voice.stop();
+    $('voice-error').hidden = true;
+    const session = new SpeechRecognition();
+    session.lang = 'es-MX';
+    session.continuous = false;
+    session.interimResults = false;
+    session.onresult = event => {
+      if (recording === session) interpret(event.results[0][0].transcript);
+    };
+    session.onend = () => {
+      if (recording !== session) return;
+      recording = undefined;
+      recordingState(false);
+      $('voice-caption').textContent = 'Escucha finalizada';
+    };
+    session.onerror = event => {
+      if (recording !== session) return;
+      $('voice-error').hidden = false;
+      $('voice-error').textContent = event.error === 'not-allowed'
+        ? 'El navegador bloqueó el acceso al micrófono.'
+        : 'El navegador no pudo reconocer la instrucción.';
+      cancelRecording();
+    };
+    recording = session;
+    try { session.start(); } catch {
+      cancelRecording();
+      $('voice-error').hidden = false;
+      $('voice-error').textContent = 'No se pudo iniciar el reconocimiento de voz.';
+      return;
+    }
+    recordingState(true);
+    $('voice-caption').textContent = 'Escuchando…';
+    $('timer').textContent = '00:00 / 00:08';
+    let seconds = 0;
+    clock = setInterval(() => {
+      seconds += 1;
+      $('timer').textContent = '00:0' + seconds + ' / 00:08';
+      if (seconds >= 8) {
+        clearInterval(clock);
+        session.stop();
+      }
+    }, 1000);
+  });
+  $('finish').addEventListener('click', () => {
+    clearInterval(clock);
+    recording?.stop();
+  });
+  $('cancel').addEventListener('click', () => {
+    cancelRecording();
+    $('voice-caption').textContent = 'Escucha cancelada';
+  });
+
+  function toggle() {
+    $('voice-error').hidden = true;
     if (voice.enabled) {
       bridge.stop();
       voice.stop();
     } else void voice.start();
+  }
+  mic.addEventListener('click', toggle);
+  wakeSwitch.addEventListener('click', toggle);
+  $('text-form').addEventListener('submit', event => {
+    event.preventDefault();
+    interpret($('test-phrase').value);
   });
-  return { deactivate: () => voice.stop() };
+  for (const phrase of Object.keys(commandKeys.voice)) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'outline';
+    button.textContent = phrase;
+    button.addEventListener('click', () => {
+      $('test-phrase').value = phrase;
+      interpret(phrase);
+    });
+    $('phrases').append(button);
+  }
+  confirm.addEventListener('click', () => {
+    if (!proposal || !bridge.canPropose(proposal)) return;
+    const accepted = bridge.dispatch(proposal);
+    $('control-message').textContent = accepted ? 'Solicitud enviada al control central.' : 'La orden no se pudo enviar.';
+    proposal = undefined;
+    update();
+  });
+  return { update, deactivate() { voice.stop(); cancelRecording(); proposal = undefined; update(); } };
 }

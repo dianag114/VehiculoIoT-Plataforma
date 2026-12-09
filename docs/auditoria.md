@@ -43,3 +43,11 @@ DuckDNS resolvió a `50.16.226.254`. La asociación de esa dirección a la insta
 - Los handshakes WSS sin sesión de la unidad de referencia devolvieron 403 tanto en control como monitoreo. No se enviaron tramas ni órdenes.
 - `/plataforma/` sigue devolviendo 404. Quedan pendientes la publicación en el origen AWS, las sesiones de administrador y usuario, y la inspección de Uvicorn, el proxy, el esquema RDS y el firmware.
 - El repositorio público de destino conserva los tres commits de recuperación. Gitleaks 8.30.1 revisó el historial previo a la publicación sin encontrar secretos. Se revisaron las capturas de acceso y catálogo antes de publicar.
+
+## Estado de Ubuntu comunicado y verificado el 9 de diciembre
+
+La configuración comunicada usa Nginx en Ubuntu y FastAPI en `127.0.0.1:8012` bajo `vehiculo-iot-wss.service`. La sonda pública confirmó `/plataforma/` HTTP 200 y los MIME de MJS, WASM y TASK. No se cambió Nginx desde Cloud.
+
+La etiqueta `rds=conectado` de `/health` sólo acredita el diagnóstico del backend. En Ubuntu se reportan listeners locales de MySQL, así que no se ha confirmado el destino de la conexión de FastAPI. El esquema, las migraciones, la restricción a dos cuentas y los permisos reales requieren acceso al código activo y a la configuración redactada. Las 25 rutas anunciadas no incluyen contratos de clientes, asignaciones, reservas, auditoría administrativa, Gemini o ejecución de una secuencia física.
+
+El control requiere una unidad seleccionada, el modo REAL autorizado por FastAPI, una asignación vigente, hardware conectado, CSRF, un canal de control autorizado, el comando DETENER en catálogo y un contrato de seguridad verificado. La compilación mantiene el contrato sin activar hasta acreditar exclusión, caducidad y parada autónoma en backend y firmware. El WSS de monitoreo por sí solo no acredita un ESP8266 conectado. Las capturas aportadas muestran registros Workbench y el indicador físico desconectado. Cloud no obtuvo una sesión autenticada ni envió órdenes.

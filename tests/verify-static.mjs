@@ -4,7 +4,7 @@ import { readdir, readFile } from 'node:fs/promises';
 const base = process.env.PREVIEW_URL || 'http://127.0.0.1:3000/';
 const root = new URL('../frontend/', import.meta.url);
 const files = await readdir(root, { recursive: true, withFileTypes: true });
-const html = files.filter(file => file.isFile() && file.name.endsWith('.html'));
+const html = files.filter(file => file.isFile() && file.name.endsWith('.html') && !file.parentPath.endsWith('/assets/views'));
 assert.deepEqual(html.map(file => file.name), ['index.html']);
 
 const document = await readFile(new URL('index.html', root), 'utf8');

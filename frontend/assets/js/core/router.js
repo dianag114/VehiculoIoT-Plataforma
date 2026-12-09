@@ -2,7 +2,8 @@ export function mountNavigation({ onLeaveControl }) {
   const navigation = document.getElementById('navigation');
   const panels = {
     home: ['home'],
-    control: ['operator', 'monitor', 'demos-area'],
+    control: ['operator', 'monitor'],
+    demos: ['demos-area'],
     monitoring: ['monitor'],
     vehicles: ['vehicles-area'],
     administration: ['admin'],
@@ -34,10 +35,12 @@ export function mountNavigation({ onLeaveControl }) {
       document.getElementById('access').hidden = true;
       document.getElementById('platform').hidden = false;
       permitted = new Set(role
-        ? ['home', 'control', 'monitoring', 'vehicles', 'catalog']
+        ? ['home', 'control', 'monitoring', 'vehicles', 'demos', 'catalog']
         : ['catalog']);
       if (role === 'ADMINISTRADOR') permitted.add('administration');
       navigation.hidden = permitted.size === 1;
+      navigation.querySelector('[data-page=demos]').textContent =
+        role === 'ADMINISTRADOR' ? 'Demostraciones' : 'Mis demostraciones';
       for (const button of navigation.querySelectorAll('[data-page]')) {
         button.hidden = !permitted.has(button.dataset.page);
       }
@@ -45,6 +48,7 @@ export function mountNavigation({ onLeaveControl }) {
       document.getElementById('back-to-access').hidden = Boolean(role);
       go(page);
     },
+    go,
     get current() { return current; },
   };
 }

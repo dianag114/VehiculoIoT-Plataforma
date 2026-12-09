@@ -1,0 +1,85 @@
+<div class="practice-page practice-voz"><section class="hero" aria-labelledby="hero-title">
+    <div class="hero-content">
+
+      <h2 id="hero-title" class="practice-title">Excavadora <em>IA</em></h2>
+      <p>Reconoce instrucciones en español y revisa el comando antes de enviarlo.</p>
+
+    </div>
+  </section><section class="services" aria-label="Estado de los servicios">
+    <article class="service">
+      <div class="service-symbol purple"><i data-lucide="sparkles"></i></div>
+      <div><h2>Inteligencia artificial</h2><p id="status-ai" class="service-state purple-text">Gemini sin conexión de servidor</p></div>
+    </article>
+
+
+
+  </section><div class="section-bar">
+    <div class="section-title"><i data-lucide="sliders-horizontal"></i><h2>Panel de control</h2></div>
+
+  </div><div class="control-grid">
+    <section class="panel voice-panel" aria-labelledby="voice-title">
+      <div class="panel-heading">
+        <div class="mini-icon purple"><i data-lucide="mic"></i></div>
+        <div><h3 id="voice-title">Entrada de voz</h3><p>Da una instrucción en español</p></div>
+
+      </div>
+      <div class="voice-stage" id="voice-stage">
+        <div class="signal" aria-hidden="true" id="signal-left"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+        <button id="mic" class="mic-button" type="button" aria-label="Escucha manos libres con Ruki" aria-pressed="false" aria-describedby="privacy-note"><i data-lucide="mic"></i></button>
+        <div class="signal signal-right" aria-hidden="true" id="signal-right"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+      </div>
+      <div class="voice-state"><span id="voice-caption" role="status">Micrófono apagado</span><time id="timer">00:00 / 00:08</time></div>
+      <div class="voice-actions">
+        <button id="record" class="primary" type="button"><i data-lucide="mic"></i> Grabar</button>
+        <button id="finish" class="outline" type="button" disabled><i data-lucide="square"></i> Finalizar</button>
+        <button id="cancel" class="outline" type="button" disabled><i data-lucide="x"></i> Cancelar</button>
+
+
+
+      </div>
+      <div class="wake-row">
+        <div class="wake-copy">
+          <i data-lucide="audio-lines"></i>
+          <div><strong>Ruki manos libres</strong><span id="wake-status" role="status">Escucha no disponible</span></div>
+        </div>
+        <button id="wake-switch" type="button" class="arm-control wake-control" role="switch" aria-label="Escucha continua con Ruki" aria-describedby="privacy-note" aria-checked="false">
+          <span class="switch" aria-hidden="true"></span><span id="wake-switch-label">Activar</span>
+        </button>
+      </div>
+      <details id="text-mode" class="text-mode">
+        <summary><i data-lucide="keyboard"></i> Probar con texto <i data-lucide="chevron-down"></i></summary>
+        <form id="text-form" class="text-form">
+          <label for="test-phrase" class="visually-hidden">Instrucción de prueba</label>
+          <div class="text-input-row"><input id="test-phrase" type="text" placeholder="Ej. Levanta el brazo" maxlength="200" required=""><button type="submit" class="outline">Interpretar</button></div>
+          <div class="phrases" id="phrases" aria-label="Ejemplos de instrucciones"><button type="button">Avanza despacio</button><button type="button">Da marcha atrás</button><button type="button">Gira a la izquierda</button><button type="button">Gira a la derecha</button><button type="button">Levanta el brazo</button><button type="button">Baja el brazo</button></div>
+        </form>
+      </details>
+      <p id="voice-error" class="voice-error" role="status">El micrófono está bloqueado. En los permisos del sitio, junto a la dirección, elige «Permitir» para Micrófono y recarga.</p>
+
+      <p id="privacy-note" class="privacy">El navegador puede usar su servicio de reconocimiento de voz.</p>
+    </section>
+
+    <section class="panel result-panel" aria-labelledby="result-title">
+      <div class="panel-heading">
+        <div class="mini-icon pink"><i data-lucide="brain-circuit"></i></div>
+        <div><h3 id="result-title">Interpretación y comando</h3><p>Revisa la propuesta antes de enviarla</p></div>
+
+      </div>
+      <div class="result-body">
+        <div class="readout">
+          <div class="readout-title"><i data-lucide="quote"></i> Transcripción</div>
+          <p id="transcript" class="placeholder-copy" aria-live="polite">La instrucción reconocida aparecerá aquí.</p>
+        </div>
+        <div class="readout proposal-box">
+          <div class="readout-title"><i data-lucide="braces"></i> Propuesta <span id="proposal-tag" class="small-tag">Sin propuesta</span></div>
+          <p id="proposal-display" class="placeholder-copy">Esperando una instrucción.</p>
+
+        </div>
+        <div class="confirm-row">
+          <div id="control-message" class="control-message" role="status">Selecciona una instrucción. Los movimientos requieren autorización.</div>
+          <button id="confirm" class="confirm-button" type="button" disabled=""><i data-lucide="check"></i> Confirmar comando</button>
+        </div>
+
+      </div>
+    </section>
+  </div></div>

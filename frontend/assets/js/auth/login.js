@@ -24,6 +24,39 @@ export function mountLogin({ loggedIn, showCatalog }) {
     showError('Tu sesión terminó. Inicia sesión de nuevo.');
   }
 
+  async function openOperationOrigin() {
+    const response = await fetch('/acceso-disponible', {
+      credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok || !response.headers.get('content-type')?.includes('text/html') ||
+        !(await response.text()).includes('id="access"')) {
+      throw new Error('La página de acceso en AWS aún no está disponible. Puedes consultar el catálogo.');
+    }
+    location.assign(new URL('/plataforma/', API_BASE));
+  }
+
+  if (!operationOrigin) {
+    let transition;
+    function open() {
+      if (transition) return transition;
+      message.textContent = 'Abriendo el acceso seguro en AWS…';
+      message.hidden = false;
+      transition = openOperationOrigin().catch(error => showError(error.message))
+        .finally(() => { transition = undefined; });
+      return transition;
+    }
+    for (const input of [form.elements.email, password]) {
+      input.readOnly = true;
+      input.autocomplete = 'off';
+      input.addEventListener('focus', open);
+      input.addEventListener('click', open);
+    }
+    form.addEventListener('submit', event => { event.preventDefault(); void open(); });
+    guest.addEventListener('click', showCatalog);
+    submit.disabled = false;
+    return;
+  }
+
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (submit.disabled) return;
@@ -31,20 +64,6 @@ export function mountLogin({ loggedIn, showCatalog }) {
     submit.textContent = 'Verificando…';
     message.hidden = true;
     try {
-      if (!operationOrigin) {
-        const response = await fetch('/acceso-disponible', {
-          credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8000),
-        });
-        if (response.ok && response.headers.get('content-type')?.includes('text/html') &&
-            (await response.text()).includes('id="access"')) {
-          const target = new URL('/plataforma/', API_BASE);
-          password.value = '';
-          location.assign(target);
-          return;
-        }
-        showError('La página de acceso en AWS aún no está disponible. Puedes consultar el catálogo.');
-        return;
-      }
       await api.login(form.elements.email.value.trim(), password.value);
       const user = await api.me();
       if (!['ADMINISTRADOR', 'USUARIO'].includes(user?.rol)) {

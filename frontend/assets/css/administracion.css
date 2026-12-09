@@ -1,0 +1,11 @@
+.admin-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-block: 18px; }
+.admin-tabs button[aria-pressed="true"] { background: #44265b; border-color: #a65ace; }
+.admin-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px,100%),1fr)); gap: 12px; margin-block: 22px; }
+.admin-metrics article, .demo-card { background: #131426; border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+.admin-metrics article p { color: var(--muted); font-size: .86rem; margin: 0 0 5px; }
+.admin-metrics strong { color: var(--cyan); font-size: 1.35rem; }
+.demo-card { margin-block: 10px; }
+.demo-card h3 { margin: 0 0 6px; }
+.demo-card details { margin-block: 10px; }
+.demo-moves { padding-inline-start: 23px; }
+.demo-moves li { padding-block: 10px; border-bottom: 1px solid var(--line); }

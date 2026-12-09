@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { readFile } = require('node:fs/promises');
+const { mkdir, readFile } = require('node:fs/promises');
 const { resolve, extname } = require('node:path');
 const { chromium } = require('playwright');
 
@@ -10,15 +10,26 @@ const host = 'https://vehiculoo-iot.duckdns.org';
 const fixtureId = 701;
 const unitPrefix = '/api/vehiculos/' + fixtureId;
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
-  '.woff2': 'font/woff2', '.png': 'image/png', '.webp': 'image/webp' };
+  '.woff2': 'font/woff2', '.png': 'image/png', '.webp': 'image/webp',
+  '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.task': 'application/octet-stream' };
 
 async function verifyRole(browser, role) {
   const page = await browser.newPage({ viewport: { width: 1360, height: 890 } });
+  const evidence = process.env.OPERATIONAL_EVIDENCE_DIR;
+  async function capture(label) {
+    if (evidence) await page.screenshot({ path: resolve(evidence, role.toLowerCase() + '-' + label + '.png'), fullPage: true });
+  }
   const errors = [];
   const writes = [];
   const websocketRequests = [];
   let active = true;
   let authReads = 0;
+  if (process.env.TRACE_CAMERA) {
+    page.on('console', msg => console.log('browser:', msg.type(), msg.text()));
+    page.on('response', response => {
+      if (response.url().includes('mediapipe')) console.log(response.status(), response.url());
+    });
+  }
   page.on('pageerror', error => errors.push(error.message));
   await page.routeWebSocket('**/*', socket => {
     websocketRequests.push(socket.url());
@@ -66,7 +77,12 @@ async function verifyRole(browser, role) {
     return json(404, {});
   });
 
+  await page.context().grantPermissions(['camera'], { origin: host });
   await page.goto(host + '/plataforma/');
+  if (role === 'ADMINISTRADOR') await page.getByRole('heading', { name: 'Dashboard empresarial' }).waitFor();
+  else await page.getByRole('heading', { name: 'Mis vehículos' }).waitFor();
+  await capture('inicio');
+  await page.getByRole('button', { name: 'Control', exact: true }).click();
   await page.getByRole('heading', { name: 'Joystick' }).waitFor();
   assert.equal(await page.locator('#identity').textContent(), 'Cuenta de prueba · ' + role);
   assert.equal(await page.locator('#arm').isEnabled(), false);
@@ -74,15 +90,38 @@ async function verifyRole(browser, role) {
   assert.equal(await page.locator('#monitor').getAttribute('open'), null);
   await page.locator('#monitor summary').click();
   await page.locator('#history td').first().waitFor();
-  assert.ok((await page.locator('#history').textContent()).includes('ESP8266_ACK'));
+  assert.ok((await page.locator('#history').textContent()).includes('Dispositivo · ESP8266'));
+  await capture('historial');
+  await page.locator('#monitor summary').click();
+  await page.getByRole('button', { name: role === 'ADMINISTRADOR' ? 'Demostraciones' : 'Mis demostraciones' }).click();
   assert.equal(await page.getByRole('button', { name: 'Ejecutar DEMO' }).isEnabled(), false);
+  await capture('demostraciones');
+  await page.getByRole('button', { name: 'Control', exact: true }).click();
 
   await page.waitForFunction(() => document.querySelector('#scene canvas') !== null);
   const initialCanvas = await page.locator('#scene canvas').elementHandle();
   await page.getByRole('button', { name: 'Restablecer vista' }).click();
-  for (const [tab, action] of [['Gestos', 'Activar cámara'], ['Giroscopio', 'Activar sensores'], ['Voz', 'Activar micrófono']]) {
+  await capture('joystick');
+  for (const [tab, action] of [['Gestos', 'Iniciar cámara'], ['Giroscopio', 'Activar sensores'], ['Voz', 'Escucha manos libres con Ruki']]) {
     await page.getByRole('button', { name: tab, exact: true }).click();
     await page.getByRole('button', { name: action }).waitFor();
+    await capture(tab.toLowerCase());
+    if (tab === 'Gestos' && role === 'USUARIO') {
+      await page.bringToFront();
+      await page.getByRole('button', { name: action }).click();
+      await page.waitForFunction(() => {
+        const root = document.getElementById('panel-vision').shadowRoot;
+        return root.getElementById('tracking-status').textContent === 'Detector activo' ||
+          !root.getElementById('camera-error').hidden;
+      }, null, { timeout: 15000 });
+      assert.equal(await page.locator('#tracking-status').textContent(), 'Detector activo');
+      assert.equal(await page.locator('#camera-overlay').isVisible(), true);
+      await page.getByText('Muestra una sola palma abierta y recta.', { exact: true }).waitFor();
+      await capture('camara-iniciada');
+      await page.getByRole('button', { name: 'Cerrar cámara' }).click();
+      assert.equal(await page.locator('#camera-video').evaluate(video => video.srcObject), null);
+      console.log('APROBADA, cámara de prueba: carga local de MediaPipe, WASM y modelo; liberación de la pista');
+    }
     assert.equal(await initialCanvas.evaluate(canvas => canvas === document.querySelector('#scene canvas')), true);
   }
   assert.equal(await page.locator('#unit').inputValue(), String(fixtureId));
@@ -92,7 +131,7 @@ async function verifyRole(browser, role) {
   assert.equal(await admin.isVisible(), role === 'ADMINISTRADOR');
   if (role === 'ADMINISTRADOR') {
     await admin.click();
-    await page.getByRole('heading', { name: 'Administración' }).waitFor();
+    await page.getByRole('heading', { name: 'Dashboard empresarial' }).waitFor();
     assert.ok((await page.locator('#inventory').textContent()).includes('Unidad de prueba'));
   }
   await page.getByRole('button', { name: 'Mis vehículos' }).click();
@@ -111,13 +150,15 @@ async function verifyRole(browser, role) {
 }
 
 (async () => {
-  const browser = await chromium.launch({
-    executablePath: process.env.CHROMIUM_PATH || undefined,
-    args: ['--no-sandbox', '--enable-unsafe-swiftshader'],
-  });
-  try {
-    for (const role of ['ADMINISTRADOR', 'USUARIO']) await verifyRole(browser, role);
-  } finally { await browser.close(); }
+  if (process.env.OPERATIONAL_EVIDENCE_DIR) await mkdir(process.env.OPERATIONAL_EVIDENCE_DIR, { recursive: true });
+  for (const role of ['ADMINISTRADOR', 'USUARIO']) {
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROMIUM_PATH || undefined,
+      args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-fake-device-for-media-stream'],
+    });
+    try { await verifyRole(browser, role); }
+    finally { await browser.close(); }
+  }
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

@@ -1,0 +1,62 @@
+<div class="practice-page practice-giroscopio"><section class="hero" aria-labelledby="page-title">
+      <div class="hero-content">
+
+        <h2 id="page-title" class="practice-title">Control <span>sensorial</span></h2>
+        <p>Usa los sensores de tu teléfono para orientar el mando.</p>
+
+      </div>
+      <div class="hero-art" aria-hidden="true"></div>
+    </section><section class="panel sensor-panel" aria-labelledby="sensor-title">
+        <div class="panel-heading">
+          <span class="panel-icon violet"><i data-lucide="smartphone"></i></span>
+          <div><h2 id="sensor-title">Sensores del teléfono</h2><p id="sensor" role="status">Sensores apagados. Actívalos para calibrar.</p></div>
+        </div>
+        <div class="instrument" aria-hidden="true">
+          <div class="instrument-label">Postura relativa</div>
+          <div class="phone-stage">
+            <div class="phone-ring"></div>
+            <div id="phone"><span class="phone-speaker"></span><span class="phone-cross"></span><span class="phone-home"></span></div>
+          </div>
+          <div class="compass"><span>0°</span><div id="dial"><i data-lucide="navigation-2"></i></div><small>Giro α</small></div>
+        </div>
+        <dl id="readings" class="readings" aria-label="Lecturas de orientación y aceleración"><div><dt>α · Giro Z</dt><dd id="reading-alpha">—</dd></div><div><dt>β · Inclinación X</dt><dd id="reading-beta">—</dd></div><div><dt>γ · Inclinación Y</dt><dd id="reading-gamma">—</dd></div><div><dt>Aceleración X</dt><dd id="reading-x">—</dd></div><div><dt>Aceleración Y</dt><dd id="reading-y">—</dd></div><div><dt>Aceleración Z</dt><dd id="reading-z">—</dd></div><div><dt>Con gravedad X</dt><dd id="reading-gx">—</dd></div><div><dt>Con gravedad Y</dt><dd id="reading-gy">—</dd></div><div><dt>Con gravedad Z</dt><dd id="reading-gz">—</dd></div></dl>
+        <div class="panel-actions">
+          <button type="button" class="button action" id="activate"><i data-lucide="power"></i> Activar sensores</button>
+          <button type="button" class="button secondary" id="calibrate" disabled=""><i data-lucide="crosshair"></i> Calibrar</button>
+          <button type="button" class="button secondary" id="deactivate" disabled=""><i data-lucide="circle-off"></i> Desactivar</button>
+        </div>
+        <p class="calibration-status" id="calibration" role="status">Postura sin calibrar</p>
+        <p class="calibration-status" id="bucket-reading" hidden=""></p>
+      </section><section class="panel drive-panel" aria-labelledby="drive-title">
+        <div class="panel-heading">
+          <span class="panel-icon teal"><i data-lucide="gamepad-2"></i></span>
+          <div><h2 id="drive-title">Control de la excavadora</h2><p id="control-hint" role="status">Activa los sensores para empezar.</p></div>
+        </div>
+
+        <div class="panel-actions main-actions">
+          <button type="button" id="enable" class="button enable" aria-describedby="control-hint" disabled=""><i data-lucide="hand"></i> Mantener para habilitar</button>
+
+        </div>
+        <label class="sensor-mode" for="sensor-mode">Control del teléfono
+          <select id="sensor-mode" class="form-select">
+            <option value="drive">Orugas · Vertical</option>
+            <option value="cabin">Cabina · De lado</option>
+            <option value="bucket">Pala · Sacudidas</option>
+          </select>
+        </label>
+
+        <dl class="results">
+          <div><dt>Gesto detectado</dt><dd id="gesture">—</dd></div>
+          <div><dt>Comando solicitado</dt><dd id="requested">—</dd></div>
+
+
+        </dl>
+
+
+      </section><section class="panel guide-panel" id="guia" aria-labelledby="guide-title">
+      <div class="panel-heading">
+        <span class="panel-icon pink"><i data-lucide="move-3d"></i></span>
+        <div><h2 id="guide-title">Guía de movimientos</h2><p>Elige Orugas, Cabina o Pala en Control del teléfono y espera a que indique Listo.</p></div>
+      </div>
+      <div class="gesture-grid" id="gestures"><article class="gesture-card"><span class="gesture-icon"><i data-lucide="arrow-up"></i></span><div><b>Avanzar</b><small>Alejar de ti el borde superior · Inclinación frontal</small></div></article><article class="gesture-card"><span class="gesture-icon"><i data-lucide="arrow-down"></i></span><div><b>Retroceder</b><small>Acercar a ti el borde superior · Inclinación frontal</small></div></article><article class="gesture-card"><span class="gesture-icon"><i data-lucide="arrow-left"></i></span><div><b>Girar orugas a la izquierda</b><small>Inclinar el borde superior a tu izquierda · Inclinación lateral</small></div></article><article class="gesture-card"><span class="gesture-icon"><i data-lucide="arrow-right"></i></span><div><b>Girar orugas a la derecha</b><small>Inclinar el borde superior a tu derecha · Inclinación lateral</small></div></article><article class="gesture-card"><span class="gesture-icon"><i data-lucide="rotate-ccw"></i></span><div><b>Girar cabina a la izquierda</b><small>Con la pantalla frente a ti, inclina el celular de lado hacia tu izquierda · Giro de cabina</small></div></article><article class="gesture-card"><span class="gesture-icon"><i data-lucide="rotate-cw"></i></span><div><b>Girar cabina a la derecha</b><small>Con la pantalla frente a ti, inclina el celular de lado hacia tu derecha · Giro de cabina</small></div></article><article class="gesture-card"><span class="gesture-icon"><i data-lucide="chevrons-up"></i></span><div><b>Subir pala</b><small>Desde reposo, inicia la sacudida hacia arriba · Impulso hacia arriba</small></div></article><article class="gesture-card"><span class="gesture-icon"><i data-lucide="chevrons-down"></i></span><div><b>Bajar pala</b><small>Desde reposo, inicia la sacudida hacia abajo · Impulso hacia abajo</small></div></article><article class="gesture-card"><span class="gesture-icon"><i data-lucide="octagon"></i></span><div><b>DETENER</b><small>Deja de girar o sacudir el teléfono, vuelve a neutral o suelta la habilitación</small></div></article></div>
+    </section></div>

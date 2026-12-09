@@ -1,3 +1,5 @@
+import { mountDashboard } from './administracion/dashboard.js';
+import { readableCommand, readableDate, readableOrigin } from './monitoreo/format.js';
 import { api } from './core/api-client.js';
 import { operationOrigin } from './core/config.js';
 import { hasVerifiedSafetyContract } from './core/physical-release.js';
@@ -71,6 +73,8 @@ const resources = mountResources({
   },
 });
 
+const dashboard = mountDashboard($('admin'), { selected: () => selected });
+
 function rows(target, items, fields) {
   $(target).replaceChildren(...items.map(item => {
     const row = document.createElement('tr');
@@ -100,6 +104,13 @@ function refreshControls() {
   $('arm').textContent = armed ? 'Deshabilitar órdenes reales' : 'Habilitar órdenes reales';
   $('arm').dataset.armed = String(armed);
   $('mode-label').textContent = armed ? 'Habilitado' : 'Bloqueado';
+  const blockers = [];
+  if (!selected) blockers.push('Selecciona una unidad');
+  else if (!deviceReady) blockers.push('Comprueba la conexión del dispositivo');
+  if (!hasVerifiedSafetyContract()) blockers.push('Falta verificar parada autónoma, caducidad y exclusividad');
+  if (selected && deviceReady && !eligible()) blockers.push('La sesión o unidad no autoriza el control');
+  else if (selected && deviceReady && !channel?.isReady()) blockers.push('Canal de control sin conexión');
+  notice(armed ? 'Control habilitado.' : blockers.length ? blockers.join(' · ') + '.' : 'Control desarmado.');
   $('stop').disabled = !armed && !physicalNeedsStop;
   mounted.get(method)?.update?.();
 }
@@ -176,7 +187,7 @@ async function verifyAccess(checkUnits = false) {
         expireSession();
         return false;
       }
-      if (selected && (profile.control_habilitado !== true ||
+      if ((armed || physicalNeedsStop) && selected && (profile.control_habilitado !== true ||
           !Array.isArray(profile.unidades_control) ||
           !profile.unidades_control.some(id => Number(id) === Number(selected.id_vehiculo)))) {
         void emergencyStop();
@@ -234,8 +245,11 @@ async function refreshMonitor(generation = epoch) {
     if (!deviceReady && armed) emergencyStop();
     setHardware(deviceReady ? 'Conectado según backend' :
       [0, '0', false].includes(state.conectado) ? 'Desconectado' : 'Sin verificar');
-    $('updated').textContent = state.fecha_actualizacion || 'Fecha sin reportar';
-    rows('history', history.slice(0, 10), ['codigo', 'comando', 'fecha_hora', 'origen']);
+    $('updated').textContent = readableDate(state.fecha_actualizacion);
+    rows('history', history.slice(0, 10).map(item => ({
+      ...item, comando: readableCommand(item.comando), fecha_hora: readableDate(item.fecha_hora),
+      origen: readableOrigin(item.origen),
+    })), ['codigo', 'comando', 'fecha_hora', 'origen']);
     $('empty').textContent = history.length ? '' : 'Sin movimientos registrados';
     const acknowledgments = history
       .filter(item => item.origen === 'ESP8266_ACK' && Number.isSafeInteger(Number(item.id_historial)))
@@ -345,8 +359,9 @@ async function connectControl() {
           channel = undefined;
           commands = new Map();
           clearTimeout(physicalDeadline);
+          const controlWasActive = armed || physicalNeedsStop;
           disarm();
-          deactivateMethod();
+          if (controlWasActive) deactivateMethod();
           retry();
         } else if (armed) {
           void emergencyStop();
@@ -485,6 +500,7 @@ function dispatch(origin, key) {
 function createBridge(name) {
   return {
     dispatch: key => dispatch(name, key),
+    openDemos: () => navigation.go('demos'),
     canPropose(key) {
       return method === name && armed && ready() && commands.has(commandKeys[name][key]);
     },
@@ -536,6 +552,7 @@ async function selectUnit(unit) {
   closeMonitoring();
   resources.clear();
   selected = unit;
+  if (user?.rol === 'ADMINISTRADOR') dashboard.unitChanged();
   historicId = null;
   deviceReady = false;
   refreshQueued = false;
@@ -567,7 +584,10 @@ async function loadUnits() {
   if (lockedSession || !user) return;
   const id = selected?.id_vehiculo;
   putUnits(data);
-  if (user.rol === 'ADMINISTRADOR') rows('inventory', data, ['id_vehiculo', 'nombre', 'modelo', 'microcontrolador']);
+  if (user.rol === 'ADMINISTRADOR') {
+    rows('inventory', data, ['id_vehiculo', 'nombre', 'modelo', 'microcontrolador']);
+    void dashboard.summary(data);
+  }
   const unit = data.find(item => item.id_vehiculo === id) ?? data[0];
   if (unit) $('unit').value = unit.id_vehiculo;
   if (selected && unit && String(selected.id_vehiculo) === String(unit.id_vehiculo)) {
@@ -581,7 +601,13 @@ let units = [];
 function putUnits(data) {
   if (!Array.isArray(data)) throw new Error('La API no devolvió una lista de unidades.');
   units = data;
-  renderCards($('my-vehicles'), data, 'Tu cuenta todavía no tiene unidades disponibles.');
+  renderCards($('my-vehicles'), data, 'Tu cuenta todavía no tiene unidades disponibles.', {
+    onOperate(unit, target) {
+      $('unit').value = unit.id_vehiculo;
+      if (String(selected?.id_vehiculo) !== String(unit.id_vehiculo)) void selectUnit(unit);
+      navigation.go(target);
+    },
+  });
   $('unit').replaceChildren(...data.map(unit => new Option(unit.nombre, unit.id_vehiculo)));
   refreshControls();
 }
@@ -606,9 +632,9 @@ async function startSession(profile) {
   $('identity').textContent = [user.nombre, user.rol].filter(Boolean).join(' · ');
   $('logout').hidden = false;
   $('demos-title').textContent = user.rol === 'ADMINISTRADOR' ? 'Demostraciones comerciales' : 'Mis demostraciones';
-  navigation.show(user.rol, 'control');
+  navigation.show(user.rol, user.rol === 'ADMINISTRADOR' ? 'administration' : 'vehicles');
   $('home-message').textContent = 'Selecciona una unidad para consultar su estado y sus demostraciones.';
-  notice('Control físico pendiente de verificación en el servidor y el firmware.');
+  refreshControls();
   void showMethod('manual');
   void loadCatalog();
   void health();

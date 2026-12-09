@@ -1,0 +1,51 @@
+<div class="practice-page practice-control"><section class="hero" aria-labelledby="main-title">
+      <div class="hero-copy">
+
+        <h2 id="main-title" class="practice-title">Control <span>de excavadora</span></h2>
+        <p>Opera las orugas, el brazo y la pala con el joystick y los mandos táctiles.</p>
+
+      </div>
+    </section><section id="mandos" aria-labelledby="control-title">
+      <div class="section-title">
+        <div><h2 id="control-title">Control manual</h2><p id="vehicle"></p></div>
+
+      </div>
+      <div class="control-grid">
+        <article class="panel joystick-panel" aria-labelledby="joystick-title">
+          <div class="panel-head"><h3 id="joystick-title">Joystick</h3><span id="stick-state" class="short-state">Neutral</span></div>
+          <div class="stick-space">
+            <div id="joystick" class="joystick" role="group" tabindex="0" aria-labelledby="joystick-title" aria-describedby="joystick-help" aria-disabled="false">
+              <span class="stick-cross" aria-hidden="true"></span>
+              <i data-lucide="chevron-up"></i><i data-lucide="chevron-right"></i>
+              <i data-lucide="chevron-down"></i><i data-lucide="chevron-left"></i>
+              <span id="knob" class="knob" aria-hidden="true"></span>
+            </div>
+          </div>
+          <p id="joystick-help" class="muted">Arrastra o usa las flechas. Al soltar, se solicita DETENER.</p>
+
+        </article>
+        <article class="panel actions-panel" aria-labelledby="buttons-title">
+          <div class="panel-head"><h3 id="buttons-title">Botones de movimiento</h3></div>
+          <div id="motion-buttons" class="button-grid"><button type="button" class="control-button" data-command="forward"><i data-lucide="arrow-up"></i><span>Avanzar</span></button><button type="button" class="control-button" data-command="reverse"><i data-lucide="arrow-down"></i><span>Retroceder</span></button><button type="button" class="control-button" data-command="tracksLeft"><i data-lucide="arrow-left"></i><span>Orugas a la izquierda</span></button><button type="button" class="control-button" data-command="tracksRight"><i data-lucide="arrow-right"></i><span>Orugas a la derecha</span></button></div>
+
+
+
+        </article>
+
+      </div>
+    </section>
+<section class="panel control-accessories" aria-labelledby="accessories-title">
+  <div class="panel-head"><h3 id="accessories-title">Funciones del mando</h3></div>
+  <div class="button-grid">
+    <button type="button" class="button soft" disabled><i data-lucide="power"></i> Encendido</button>
+    <button type="button" class="button soft" disabled><i data-lucide="gauge"></i> Velocidad</button>
+    <button type="button" class="button soft" disabled><i data-lucide="lightbulb"></i> Luces</button>
+    <button type="button" class="button soft" disabled><i data-lucide="music"></i> Música</button>
+  </div>
+  <p class="muted">Disponibilidad pendiente de comprobar en el firmware.</p>
+</section>
+<section class="panel" aria-labelledby="control-demo-title">
+  <div class="panel-head"><h3 id="control-demo-title">Secuencias DEMO</h3><i data-lucide="list-music"></i></div>
+  <button type="button" class="button soft" id="open-demos"><i data-lucide="play"></i> Elegir demostración</button>
+</section>
+</div>

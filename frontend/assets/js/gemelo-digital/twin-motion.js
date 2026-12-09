@@ -48,7 +48,7 @@ export function mountTwin(host) {
   orbit.maxPolarAngle = Math.PI * .49;
   orbit.minDistance = .075;
   orbit.maxDistance = .65;
-  const offset = new THREE.Vector3(.28, .32, -.90).normalize();
+  const offset = new THREE.Vector3(.39, .36, -.85).normalize();
   const bounds = new THREE.Box3();
   const meshBounds = [];
   root.traverse(mesh => {
@@ -178,6 +178,9 @@ export function mountTwin(host) {
     if (movement && time >= movement.until) movement = null;
     orbit.update();
     if (renderRequested) {
+      const distance = view.subVectors(camera.position, orbit.target).length();
+      const fitted = frameDistance(view.normalize());
+      if (distance < fitted) camera.position.copy(orbit.target).addScaledVector(view, fitted);
       renderer.render(scene, camera);
       renderRequested = false;
     }

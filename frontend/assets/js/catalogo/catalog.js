@@ -1,16 +1,71 @@
 import { api } from '../core/api-client.js';
 
-export function renderCards(target, entries, empty) {
+function productMedia(entry) {
+  const figure = document.createElement('div');
+  figure.className = 'product-media';
+  const name = [entry.nombre, entry.modelo, entry.descripcion].filter(Boolean).join(' ');
+  if (/excavadora/i.test(name)) {
+    const image = document.createElement('img');
+    image.src = new URL('../../images/excavadora.webp', import.meta.url).href;
+    image.alt = 'Imagen representativa de una excavadora IoT';
+    image.loading = 'lazy';
+    figure.append(image);
+  } else {
+    const icon = document.createElement('i');
+    icon.dataset.lucide = 'construction';
+    icon.setAttribute('aria-hidden', 'true');
+    figure.append(icon);
+  }
+  return figure;
+}
+
+function showProduct(entry, exhibition, available) {
+  const dialog = document.getElementById('vehicle-details');
+  document.getElementById('product-title').textContent = entry.nombre;
+  const content = document.getElementById('product-detail-content');
+  const description = document.createElement('p');
+  description.textContent = entry.descripcion ?? entry.modelo ?? 'Sin descripción publicada.';
+  const status = document.createElement('p');
+  status.textContent = exhibition && !available ? 'La prueba física está deshabilitada.'
+    : exhibition ? 'La disponibilidad de reserva aún no está confirmada.'
+      : 'Consulta las unidades y condiciones en la sección de exhibición.';
+  content.replaceChildren(productMedia(entry), description, status);
+  globalThis.lucide?.createIcons();
+  dialog.showModal();
+}
+
+export function renderCards(target, entries, empty, { commercial = false, exhibition = false, available = false, onOperate } = {}) {
   target.replaceChildren(...entries.map(entry => {
     const article = document.createElement('article');
     const title = document.createElement('h3');
     const description = document.createElement('p');
     title.textContent = entry.nombre;
     description.textContent = entry.descripcion ?? entry.modelo ?? '';
-    article.append(title, description);
+    article.className = 'product-card';
+    article.append(productMedia(entry), title, description);
+    const actions = document.createElement('div');
+    actions.className = 'product-actions';
+    function addAction(label, callback) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      if (callback) button.addEventListener('click', callback);
+      else button.disabled = true;
+      actions.append(button);
+    }
+    if (commercial) {
+      addAction('Ver detalles', () => showProduct(entry, exhibition, available));
+      if (exhibition) addAction('Probar vehículo');
+    }
+    if (onOperate) {
+      addAction('Controlar', () => onOperate(entry, 'control'));
+      addAction('Monitorear', () => onOperate(entry, 'monitoring'));
+    }
+    if (actions.childElementCount) article.append(actions);
     return article;
   }));
   if (!target.childNodes.length) target.textContent = empty;
+  globalThis.lucide?.createIcons();
 }
 
 export async function loadCatalog() {
@@ -23,9 +78,11 @@ export async function loadCatalog() {
   try {
     const catalog = await api.catalog();
     if (!Array.isArray(catalog.modelos)) throw new Error('Catálogo inválido');
-    renderCards(target, catalog.modelos, 'Sin modelos publicados.');
+    renderCards(target, catalog.modelos, 'Sin modelos publicados.', { commercial: true });
     const units = Array.isArray(catalog.exhibicion) ? catalog.exhibicion : [];
-    renderCards(entries, units, 'Sin unidades publicadas.');
+    renderCards(entries, units, 'Sin unidades publicadas.', {
+      commercial: true, exhibition: true, available: catalog.prueba_fisica_habilitada === true,
+    });
     exhibition.hidden = units.length === 0;
     status.textContent = catalog.prueba_fisica_habilitada === false
       ? 'La prueba física está deshabilitada.'

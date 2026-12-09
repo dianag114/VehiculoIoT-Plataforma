@@ -1,0 +1,30 @@
+:host { display: block; container-type: inline-size; min-width: 0; }
+[hidden] { display: none !important; }
+.practice-page { min-width: 0; min-height: 0; }
+.practice-page .hero { min-height: 220px; margin-bottom: 16px; }
+.practice-page .hero .practice-title { font-size: clamp(2.1rem, 7cqi, 4rem); }
+.practice-page .services { grid-template-columns: 1fr; }
+.practice-page .camera-panel, .practice-page .panel { min-width: 0; }
+.practice-page .panel-heading { flex-wrap: wrap; }
+.practice-page .side-stack, .practice-page .guide-panel,
+.practice-page [aria-labelledby="operation-title"], .practice-page #gestos { margin-top: 14px; }
+.practice-page .viewfinder { min-height: 200px; }
+.practice-page .camera-actions > button { flex: 1 1 auto; }
+.practice-page .control-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.practice-control .control-grid { grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); }
+.practice-giroscopio .drive-panel { margin-top: 14px; }
+.practice-voz #transcript { overflow-wrap: anywhere; }
+.practice-voz #voice-stage[data-listening="true"] .mic-button { outline: 3px solid #d294ff; outline-offset: 4px; }
+@container (max-width: 640px) {
+  .practice-page .hero { min-height: 185px; }
+  .practice-page .control-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .practice-page *, .practice-page *::before, .practice-page *::after { animation-duration: .01ms !important; }
+}
+
+.practice-control .practice-title span, .practice-giroscopio .practice-title span { color: #eb80e7; }
+.practice-gestos .viewfinder-frame.visible { inset: 15%; outline: 1px dashed #d190ff; border-radius: 12px; }
+.practice-giroscopio #enable[data-held="true"] { outline: 2px solid #aeed64; outline-offset: 2px; }
+.practice-control > .panel { margin-top: 14px; }
+.practice-control .control-accessories p { margin: 12px 0 0; }

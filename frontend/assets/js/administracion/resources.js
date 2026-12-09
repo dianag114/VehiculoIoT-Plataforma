@@ -16,7 +16,8 @@ function labelInput(label, name, value, type = 'text') {
   const input = document.createElement('input');
   input.name = name;
   input.type = type;
-  input.required = name !== 'descripcion';
+  input.required = true;
+  if (name === 'descripcion') input.required = false;
   if (name === 'nombre') input.maxLength = 80;
   if (name === 'descripcion') input.maxLength = 255;
   input.value = value ?? '';
@@ -88,10 +89,48 @@ export function mountResources({ selected, user, refresh, onDenied }) {
       const [commands, movements] = await readDemo(demo, unit);
       if (generation !== loaded) return;
       const list = document.createElement('ol');
-      for (const movement of movements) {
+      list.className = 'demo-moves';
+      const ordered = [...movements].sort((a, b) => Number(a.orden) - Number(b.orden));
+      const total = ordered.reduce((sum, item) => sum + Number(item.duracion_ms) + Number(item.pausa_ms ?? 0), 0);
+      const metadata = document.createElement('p');
+      metadata.className = 'muted';
+      metadata.textContent = ordered.length + ' movimientos · ' + total + ' ms en total';
+      function commandSelect(value) {
+        const select = document.createElement('select');
+        select.name = 'id_comando';
+        select.setAttribute('aria-label', 'Comando');
+        select.required = true;
+        for (const command of commands) {
+          if (Number(command.activo) !== 1 && Number(command.id_comando) !== Number(value)) continue;
+          select.add(new Option(command.nombre ?? command.codigo, command.id_comando));
+        }
+        if (value !== undefined) select.value = value;
+        return select;
+      }
+      function movementFields(movement) {
+        const fields = [
+          commandSelect(movement.id_comando), labelInput('Orden', 'orden', movement.orden, 'number'),
+          labelInput('Duración (ms)', 'duracion_ms', movement.duracion_ms, 'number'),
+          labelInput('Pausa (ms)', 'pausa_ms', movement.pausa_ms ?? 0, 'number'),
+        ];
+        for (const field of fields.slice(1)) {
+          const input = field.querySelector('input');
+          input.min = input.name === 'orden' ? '1' : '0';
+          input.step = '1';
+        }
+        return fields;
+      }
+      const numericFields = values => Object.fromEntries(
+        Object.entries(values).map(([key, value]) => [key, Number(value)]));
+      const reload = () => showMovements(host, demo, unit, generation);
+      for (const movement of ordered) {
         const item = document.createElement('li');
         const command = commands.find(entry => Number(entry.id_comando) === Number(movement.id_comando));
-        item.textContent = (movement.comando ?? command?.nombre ?? movement.id_comando) + ' · ' + movement.duracion_ms + ' ms ';
+        const rowTitle = document.createElement('strong');
+        rowTitle.textContent = (movement.comando ?? command?.nombre ?? 'Comando ' + movement.id_comando) +
+          ' · ' + movement.duracion_ms + ' ms';
+        item.append(rowTitle, createForm(movementFields(movement), values => action($('demo-result'), () =>
+          write(pathFor('movimientos-demo', movement.id_demo_movimiento), 'PUT', numericFields(values)), reload)));
         item.append(button('Quitar', () => {
           if (!confirm('¿Quitar este movimiento de la demostración?')) return;
           void action($('demo-result'), () => write(pathFor('movimientos-demo', movement.id_demo_movimiento), 'DELETE'),
@@ -99,29 +138,12 @@ export function mountResources({ selected, user, refresh, onDenied }) {
         }));
         list.append(item);
       }
-      const options = document.createElement('select');
-      options.name = 'id_comando';
-      options.setAttribute('aria-label', 'Comando');
-      options.required = true;
-      for (const command of commands.filter(item => Number(item.activo) === 1)) {
-        options.add(new Option(command.nombre ?? command.codigo, command.id_comando));
-      }
-      const fields = [
-        options, labelInput('Orden', 'orden', (movements.at(-1)?.orden ?? 0) + 1, 'number'),
-        labelInput('Duración (ms)', 'duracion_ms', 500, 'number'),
-        labelInput('Pausa (ms)', 'pausa_ms', 300, 'number'),
-      ];
-      for (const field of fields.slice(1)) {
-        const input = field.querySelector('input');
-        input.min = input.name === 'orden' ? '1' : '0';
-        input.step = '1';
-      }
-      const form = createForm(fields, values => action($('demo-result'), () =>
-        write(demoPath + '/movimientos', 'POST', Object.fromEntries(
-          Object.entries(values).map(([key, value]) => [key, Number(value)]))),
-      () => showMovements(host, demo, unit, generation)));
+      const nextOrder = Number(ordered.at(-1)?.orden ?? 0) + 1;
+      const form = createForm(movementFields({ orden: nextOrder, duracion_ms: 500, pausa_ms: 300 }),
+        values => action($('demo-result'), () =>
+          write(demoPath + '/movimientos', 'POST', numericFields(values)), reload));
       form.querySelector('[type=submit]').textContent = 'Añadir movimiento';
-      host.replaceChildren(list, form);
+      host.replaceChildren(metadata, list, form);
     } catch (error) {
       if (generation === loaded) host.textContent = error.message;
       onDenied(error, unit);
@@ -146,8 +168,14 @@ export function mountResources({ selected, user, refresh, onDenied }) {
       for (const demo of records) {
         if (demo.id_demo == null) continue;
         const article = document.createElement('article');
+        article.className = 'demo-card';
         const title = document.createElement('h3');
         title.textContent = demo.nombre;
+        const description = document.createElement('p');
+        description.className = 'muted';
+        const status = knownActive(demo);
+        description.textContent = [demo.descripcion, unit.nombre, status === undefined ? null :
+          status ? 'Activa' : 'Inactiva'].filter(Boolean).join(' · ');
         const play = document.createElement('button');
         play.type = 'button';
         play.textContent = 'Ejecutar DEMO';
@@ -172,7 +200,7 @@ export function mountResources({ selected, user, refresh, onDenied }) {
         details.addEventListener('toggle', () => {
           if (details.open && !movements.childNodes.length) void showMovements(movements, demo, unit, generation);
         });
-        article.append(title, play, details);
+        article.append(title, description, play, details);
         demoHost.append(article);
       }
     } catch (error) {
@@ -191,6 +219,14 @@ export function mountResources({ selected, user, refresh, onDenied }) {
       if (activo === undefined) throw new Error('La API no informó si esta unidad está activa.');
       return write(path, 'PUT', { ...descriptionFields(values), activo });
     }, refresh);
+  });
+
+  submitForm($('unit-create'), async values => {
+    if (user()?.rol !== 'ADMINISTRADOR') return;
+    await action($('unit-create-result'), () => write('/api/vehiculos', 'POST', descriptionFields(values)), async () => {
+      $('unit-create').reset();
+      await refresh();
+    });
   });
 
   submitForm($('demo-form'), async values => {
