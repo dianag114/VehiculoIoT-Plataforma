@@ -202,6 +202,11 @@ async function verifyRole(browser, role) {
         createdModel = { id: 72, ...route.request().postDataJSON() };
         return json(201, createdModel);
       }
+      if (path === unitPrefix + '/voz/interpretar' && role === 'USUARIO') {
+        assert.equal(route.request().headers()['x-csrf-token'], 'csrf-fixture');
+        assert.equal(route.request().postDataJSON().frase, 'eleva el brazo');
+        return json(200, { propuesta: { comando: 'SUBIR_BRAZO', codigo: 5 } });
+      }
       if (path === '/api/auth/logout') {
         assert.equal(route.request().headers()['x-csrf-token'], 'csrf-fixture');
         active = false;
@@ -311,6 +316,14 @@ async function verifyRole(browser, role) {
     }
     if (tab === 'Giroscopio' && mobile) await verifySensor(page);
     if (tab === 'Voz' && mobile) await verifyVoice(page);
+    if (tab === 'Voz' && role === 'USUARIO') {
+      await page.locator('.text-mode summary').click();
+      await page.locator('#test-phrase').fill('eleva el brazo');
+      await page.getByRole('button', { name: 'Consultar Gemini' }).click();
+      await page.getByText('Propuesta de Gemini', { exact: true }).waitFor();
+      assert.equal(await page.locator('#proposal-display').textContent(), 'SUBIR BRAZO');
+      assert.equal(await page.locator('#confirm').isEnabled(), false);
+    }
     assert.equal(await initialCanvas.evaluate(canvas => canvas === document.querySelector('#scene canvas')), true);
   }
   assert.equal(await page.locator('#unit').inputValue(), String(fixtureId));
@@ -332,7 +345,7 @@ async function verifyRole(browser, role) {
   await page.getByRole('heading', { name: 'Iniciar sesión' }).waitFor();
   assert.deepEqual(orderFrames, []);
   assert.deepEqual(writes, role === 'ADMINISTRADOR'
-    ? ['/api/administracion/modelos', '/api/auth/logout'] : ['/api/auth/logout']);
+    ? ['/api/administracion/modelos', '/api/auth/logout'] : [unitPrefix + '/voz/interpretar', '/api/auth/logout']);
   assert.ok(websocketRequests.some(url => new URL(url).pathname === '/ws/monitoreo/' + fixtureId));
   assert.ok(authReads > 0);
   assert.deepEqual(errors, []);

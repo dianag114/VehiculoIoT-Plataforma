@@ -13,14 +13,23 @@ export function mount(root, bridge) {
   let proposal;
   let recording;
   let clock;
+  let aiRequest;
 
   function update() {
     confirm.disabled = !proposal || !bridge.canPropose(proposal);
   }
 
+  function abortAi() {
+    aiRequest?.abort();
+    aiRequest = undefined;
+    $('interpret-gemini').disabled = false;
+  }
+
   function interpret(text, spoken = false) {
+    abortAi();
     const key = normalize(text);
     $('transcript').textContent = text;
+    $('transcript').dataset.recognized = text;
     proposal = Object.hasOwn(commandKeys.voice, key) ? key : undefined;
     $('proposal-tag').textContent = proposal ? 'Reconocida' : 'Revisar frase';
     $('proposal-display').textContent = proposal
@@ -66,7 +75,9 @@ export function mount(root, bridge) {
   }
 
   function clearProposal() {
+    abortAi();
     proposal = undefined;
+    delete $('transcript').dataset.recognized;
     $('transcript').textContent = 'La instrucción reconocida aparecerá aquí.';
     $('proposal-tag').textContent = 'Sin propuesta';
     $('proposal-display').textContent = 'Esperando una instrucción.';
@@ -152,6 +163,38 @@ export function mount(root, bridge) {
   $('text-form').addEventListener('submit', event => {
     event.preventDefault();
     interpret($('test-phrase').value);
+  });
+  $('interpret-gemini').addEventListener('click', async () => {
+    const phrase = $('test-phrase').value.trim() || $('transcript').dataset.recognized;
+    if (!phrase || aiRequest) return;
+    const query = new AbortController();
+    aiRequest = query;
+    $('interpret-gemini').disabled = true;
+    proposal = undefined;
+    update();
+    $('transcript').textContent = phrase;
+    $('proposal-display').textContent = 'Consultando Gemini…';
+    $('proposal-tag').textContent = 'Interpretando';
+    try {
+      const result = await bridge.interpretVoice(phrase, query.signal);
+      if (aiRequest !== query) return;
+      const key = typeof result?.comando === 'string' ? normalize(result.comando.replaceAll('_', ' ')) : '';
+      proposal = Object.hasOwn(commandKeys.voice, key) && commandKeys.voice[key] === result?.codigo ? key : undefined;
+      $('proposal-display').textContent = proposal ? labels[result.codigo] : 'Gemini no propuso una orden válida.';
+      $('proposal-tag').textContent = proposal ? 'Propuesta de Gemini' : 'Sin propuesta';
+      $('control-message').textContent = proposal
+        ? 'Revisa la propuesta y confirma si el control está autorizado.' : 'Prueba con una sola acción.';
+    } catch (error) {
+      if (aiRequest !== query) return;
+      $('proposal-tag').textContent = 'Sin propuesta';
+      $('proposal-display').textContent = error.status === 404 ? 'Gemini aún no está disponible en este servidor.' : error.message;
+      $('control-message').textContent = 'Puedes usar las órdenes exactas de la guía.';
+    } finally {
+      if (aiRequest === query) {
+        abortAi();
+        update();
+      }
+    }
   });
   for (const phrase of Object.keys(commandKeys.voice)) {
     const button = document.createElement('button');

@@ -137,7 +137,8 @@ summary::-webkit-details-marker { display: none; }
 .text-mode .details-arrow { margin-left: auto; }
 .text-mode[open] .details-arrow { transform: rotate(180deg); }
 .text-form { padding: 2px 0 9px; }
-.text-input-row { display: flex; gap: 7px; }
+.text-input-row { display: flex; flex-wrap: wrap; gap: 7px; }
+.text-input-row input { flex: 1 1 150px; }
 input[type="text"], input[type="password"] { padding: 7px 9px; border: 1px solid #414463; border-radius: 7px; background: var(--inset); color: var(--text); min-width: 0; width: 100%; }
 input::placeholder { color: var(--muted); }
 .phrases { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }

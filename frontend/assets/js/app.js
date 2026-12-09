@@ -1,6 +1,6 @@
 import { mountDashboard } from './administracion/dashboard.js';
 import { readableCommand, readableDate, readableOrigin } from './monitoreo/format.js';
-import { api } from './core/api-client.js';
+import { api, request } from './core/api-client.js';
 import { operationOrigin } from './core/config.js';
 import { hasVerifiedSafetyContract } from './core/physical-release.js';
 import { monitorChannel, controlChannel } from './core/ws-client.js';
@@ -501,6 +501,17 @@ function createBridge(name) {
   return {
     dispatch: key => dispatch(name, key),
     openDemos: () => navigation.go('demos'),
+    async interpretVoice(phrase, signal) {
+      if (method !== 'voice' || !selected || !user?.csrf || user.rol !== 'USUARIO') {
+        throw new Error('Selecciona una unidad autorizada para interpretar con Gemini.');
+      }
+      const unit = selected;
+      const profile = user;
+      const path = '/api/vehiculos/' + encodeURIComponent(unit.id_vehiculo) + '/voz/interpretar';
+      const data = await request(path, { method: 'POST', body: { frase: phrase }, csrf: profile.csrf, signal });
+      return !signal.aborted && method === 'voice' && selected === unit && user?.csrf === profile.csrf
+        ? data.propuesta : null;
+    },
     canPropose(key) {
       return method === name && armed && ready() && commands.has(commandKeys[name][key]);
     },

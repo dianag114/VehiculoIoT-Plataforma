@@ -27,3 +27,7 @@ Se detectó que el gemelo con posición fija durante el desplazamiento móvil po
 ## Integración con el backend recuperado
 
 El ZIP del servicio confirmó que el modo del operador es `wss`. Las pruebas aisladas usan ese valor y el formato de catálogo WSS con nombre e identificador. La habilitación física sigue condicionada a la verificación de firmware. La navegación administrativa incluye modelos, asignaciones, reservas vigentes y auditoría. Playwright verificó el envío con CSRF del formulario de modelos y la lectura de auditoría mediante un interceptor. El backend candidato se valida y entrega por separado en privado. La publicación web por sí sola no instala sus rutas administrativas en Ubuntu.
+
+## Firmware y Voz
+
+El ZIP privado contiene el sketch NodeMCU ESP8266 y la guía de las pruebas en banco. La evaluación del ESP8266 requiere medir el pulso y el estado de las salidas con los motores desconectados. La interfaz de Voz conserva Ruki y añade una consulta explícita a Gemini para la unidad seleccionada. El resultado sólo se presenta como propuesta. El botón de confirmación sigue las mismas reglas del control central. Las pruebas de navegador interceptan Gemini; el servicio de Google requiere configuración privada y validación con una cuenta real.
