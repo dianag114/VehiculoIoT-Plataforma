@@ -153,6 +153,10 @@ async function verifyRole(browser, role) {
   const errors = [];
   const writes = [];
   let createdModel = null;
+  let demoMovements = [
+    { id_demo_movimiento: 1, id_comando: 91, comando: 'Avanzar', orden: 1, duracion_ms: 100, pausa_ms: 50 },
+    { id_demo_movimiento: 2, id_comando: 90, comando: 'Detener', orden: 2, duracion_ms: 0, pausa_ms: 0 },
+  ];
   const websocketRequests = [];
   const orderFrames = [];
   let failVoiceStyle = mobile;
@@ -207,6 +211,13 @@ async function verifyRole(browser, role) {
         assert.equal(route.request().postDataJSON().frase, 'eleva el brazo');
         return json(200, { propuesta: { comando: 'SUBIR_BRAZO', codigo: 5 } });
       }
+      if (path === '/api/demos/11/orden') {
+        const payload = route.request().postDataJSON();
+        assert.equal(route.request().headers()['x-csrf-token'], 'csrf-fixture');
+        assert.deepEqual(payload, { orden_anterior: [1, 2], orden_nuevo: [2, 1] });
+        demoMovements = demoMovements.toReversed().map((row, index) => ({ ...row, orden: index + 1 }));
+        return json(200, { mensaje: 'Orden guardado' });
+      }
       if (path === '/api/auth/logout') {
         assert.equal(route.request().headers()['x-csrf-token'], 'csrf-fixture');
         active = false;
@@ -224,6 +235,7 @@ async function verifyRole(browser, role) {
       '/health': { api: 'disponible', rds: 'conectado' },
       '/api/control/modo': { modo: 'wss' },
       '/api/catalogo': { modelos: [] },
+      '/api/demos/11/movimientos': demoMovements,
       '/api/administracion/modelos': createdModel ? [createdModel] : [],
       '/api/administracion/auditoria': [{ accion: 'GUARDAR_MODELO', recurso: 'modelo/72' }],
       '/api/vehiculos': [{ id_vehiculo: fixtureId, nombre: 'Unidad de prueba' }],
@@ -264,6 +276,11 @@ async function verifyRole(browser, role) {
   await page.locator('#monitor summary').click();
   await page.getByRole('button', { name: role === 'ADMINISTRADOR' ? 'Demostraciones' : 'Mis demostraciones' }).click();
   assert.equal(await page.getByRole('button', { name: 'Ejecutar DEMO' }).isEnabled(), false);
+  if (role === 'USUARIO') {
+    await page.getByText('Editar demostración y movimientos').click();
+    await page.locator('.demo-moves li').first().getByRole('button', { name: 'Bajar en la secuencia' }).click();
+    await page.locator('.demo-moves li').first().getByText('Detener · 0 ms', { exact: true }).waitFor();
+  }
   await capture('demostraciones');
   await page.getByRole('button', { name: 'Control', exact: true }).click();
 
@@ -345,7 +362,7 @@ async function verifyRole(browser, role) {
   await page.getByRole('heading', { name: 'Iniciar sesión' }).waitFor();
   assert.deepEqual(orderFrames, []);
   assert.deepEqual(writes, role === 'ADMINISTRADOR'
-    ? ['/api/administracion/modelos', '/api/auth/logout'] : [unitPrefix + '/voz/interpretar', '/api/auth/logout']);
+    ? ['/api/administracion/modelos', '/api/auth/logout'] : ['/api/demos/11/orden', unitPrefix + '/voz/interpretar', '/api/auth/logout']);
   assert.ok(websocketRequests.some(url => new URL(url).pathname === '/ws/monitoreo/' + fixtureId));
   assert.ok(authReads > 0);
   assert.deepEqual(errors, []);

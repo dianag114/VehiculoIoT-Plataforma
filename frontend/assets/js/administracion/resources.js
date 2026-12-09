@@ -123,7 +123,17 @@ export function mountResources({ selected, user, refresh, onDenied }) {
       const numericFields = values => Object.fromEntries(
         Object.entries(values).map(([key, value]) => [key, Number(value)]));
       const reload = () => showMovements(host, demo, unit, generation);
-      for (const movement of ordered) {
+      const previous = ordered.map(movement => Number(movement.id_demo_movimiento));
+      function move(index, offset) {
+        const desired = [...previous];
+        const target = index + offset;
+        [desired[index], desired[target]] = [desired[target], desired[index]];
+        return action($('demo-result'), () => write(demoPath + '/orden', 'PUT', {
+          orden_anterior: previous, orden_nuevo: desired,
+        }), reload);
+      }
+
+      for (const [index, movement] of ordered.entries()) {
         const item = document.createElement('li');
         const command = commands.find(entry => Number(entry.id_comando) === Number(movement.id_comando));
         const rowTitle = document.createElement('strong');
@@ -131,6 +141,11 @@ export function mountResources({ selected, user, refresh, onDenied }) {
           ' · ' + movement.duracion_ms + ' ms';
         item.append(rowTitle, createForm(movementFields(movement), values => action($('demo-result'), () =>
           write(pathFor('movimientos-demo', movement.id_demo_movimiento), 'PUT', numericFields(values)), reload)));
+        const up = button('Subir en la secuencia', () => void move(index, -1));
+        up.disabled = index === 0;
+        const down = button('Bajar en la secuencia', () => void move(index, 1));
+        down.disabled = index === ordered.length - 1;
+        item.append(up, down);
         item.append(button('Quitar', () => {
           if (!confirm('¿Quitar este movimiento de la demostración?')) return;
           void action($('demo-result'), () => write(pathFor('movimientos-demo', movement.id_demo_movimiento), 'DELETE'),
