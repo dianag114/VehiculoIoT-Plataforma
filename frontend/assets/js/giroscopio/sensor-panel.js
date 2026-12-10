@@ -1,4 +1,4 @@
-import { SensorManager } from './sensor-manager.js';
+import { SensorManager } from './sensor-manager.js?v=diana-controles-20261210';
 import { calibrate, orientation, calibrateCabin, cabinOrientation } from './orientation-engine.js';
 import { bucketSample, calibrateBucket, ShakeEngine } from './shake-engine.js';
 import { settings } from './config.js';
@@ -21,7 +21,11 @@ export function mount(host, bridge) {
   let recalibrate = false;
   let calibrationStarted = 0;
   function release() {
-    if (held) bridge.stop();
+    if (held) {
+      bridge.stop();
+      gesture.textContent = 'DETENER · habilitación liberada';
+      requested.textContent = 'DETENER';
+    }
     held = false;
     enable.dataset.held = 'false';
   }
@@ -90,6 +94,16 @@ export function mount(host, bridge) {
     let candidateSince = 0;
     let lastReading = performance.now();
     let lastMotion = lastReading;
+    let permissions;
+
+    function resetCalibration() {
+      clearTimeout(pulseTimer);
+      shake = new ShakeEngine();
+      neutral = filtered = bucketReference = undefined;
+      active = candidate = 'stop';
+      calibration.length = motionFrames.length = 0;
+      recalibrate = false;
+    }
 
     function showCommand(key) {
       const cabin = { cabinLeft: 'GIRAR CABINA IZQUIERDA', cabinRight: 'GIRAR CABINA DERECHA' };
@@ -120,27 +134,23 @@ export function mount(host, bridge) {
 
     const manager = new SensorManager(reading => {
       if (!reading) return;
-      if (recalibrate) {
-        clearTimeout(pulseTimer);
-        shake = new ShakeEngine();
-        neutral = filtered = bucketReference = undefined;
-        active = candidate = 'stop';
-        calibration.length = motionFrames.length = 0;
-        recalibrate = false;
-      }
+      if (recalibrate) resetCalibration();
       sample = reading;
       for (const field of fields.slice(0, 3)) showReading(field, reading[field], '°');
       $('phone').style.transform = 'rotateX(' + -reading.beta + 'deg) rotateZ(' + reading.gamma + 'deg)';
       if (Number.isFinite(reading.alpha)) $('dial').style.transform = 'rotate(' + reading.alpha + 'deg)';
       lastReading = reading.time;
+      if (mode.value === 'bucket') return;
       if (!neutral) {
         calibration.push(reading);
         while (reading.time - calibration[0].time > 650) calibration.shift();
         neutral = mode.value === 'cabin' ? calibrateCabin(calibration) : calibrate(calibration);
-        if (neutral) calibrationStatus.textContent = 'Sensores calibrados';
+        if (neutral) {
+          if (mode.value === 'cabin') neutral.threshold = Math.min(neutral.threshold, settings.yawThreshold);
+          calibrationStatus.textContent = 'Sensores calibrados';
+        }
         return;
       }
-      if (mode.value === 'bucket') return;
       const result = mode.value === 'cabin'
         ? cabinOrientation(reading, neutral, filtered, active)
         : orientation(reading, neutral, filtered, active);
@@ -153,15 +163,17 @@ export function mount(host, bridge) {
       }
       if (!motion.linear && !motion.gravity) return;
       lastMotion = motion.time;
-      if (mode.value !== 'bucket' || !neutral || !sample) return;
-      const orientationFresh = motion.time - sample.time <= settings.freshness;
-      if (!orientationFresh && !bridge.isVirtual()) return;
+      if (mode.value !== 'bucket') return;
+      if (recalibrate) resetCalibration();
+      const orientationFresh = sample && motion.time - sample.time <= settings.freshness;
       if (!bucketReference) {
         motionFrames.push(motion);
-        while (motionFrames.length > 30) motionFrames.shift();
-        bucketReference = calibrateBucket(motionFrames, sample);
+        while (motionFrames.length > 30 || motion.time - motionFrames[0].time > 650) motionFrames.shift();
+        bucketReference = calibrateBucket(motionFrames, orientationFresh ? sample : null);
+        if (bucketReference) calibrationStatus.textContent = 'Sensores calibrados';
         return;
       }
+      if (!orientationFresh && !bucketReference.gravity && !bridge.isVirtual()) return;
       const acceleration = bucketSample(motion, orientationFresh ? sample : null, bucketReference);
       if (!acceleration) return;
       const { key } = shake.update(acceleration.vertical, motion.time, acceleration);
@@ -182,7 +194,7 @@ export function mount(host, bridge) {
     $('deactivate').disabled = false;
     status.textContent = 'Esperando permiso y datos del dispositivo…';
     try {
-      await manager.start(controller.signal);
+      permissions = await manager.start(controller.signal);
       if (run !== controller) return;
       lastReading = performance.now();
       lastMotion = lastReading;
@@ -192,11 +204,17 @@ export function mount(host, bridge) {
       status.textContent = 'Sensores activos';
       watchdog = setInterval(() => {
         const now = performance.now();
-        if (now - calibrationStarted < 2200 && (!neutral || (mode.value === 'bucket' && !bucketReference))) return;
-        const freshness = neutral ? settings.freshness : 2200;
-        const last = mode.value === 'bucket'
-          ? bridge.isVirtual() && neutral ? lastMotion : Math.min(lastReading, lastMotion)
-          : lastReading;
+        const bucket = mode.value === 'bucket';
+        if (bucket ? !permissions.motionAllowed : !permissions.orientationAllowed) {
+          if (!waitingForData) release();
+          waitingForData = true;
+          status.textContent = bucket ? 'Pala requiere permiso de movimiento.' : 'Este modo requiere permiso de orientación.';
+          return;
+        }
+        const calibrated = bucket ? bucketReference : neutral;
+        if (now - calibrationStarted < 2200 && !calibrated) return;
+        const freshness = calibrated ? settings.freshness : 2200;
+        const last = bucket ? lastMotion : lastReading;
         if (now - last < freshness) {
           if (waitingForData) {
             waitingForData = false;

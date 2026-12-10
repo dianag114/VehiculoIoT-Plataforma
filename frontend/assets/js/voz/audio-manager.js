@@ -20,8 +20,13 @@ export class AudioManager {
     recognition.interimResults = false;
     recognition.onresult = event => {
       if (!current()) return;
-      session.transcript = true;
-      onTranscript(event.results[event.resultIndex ?? 0][0].transcript);
+      const transcript = Array.from(event.results)
+        .filter(result => result.isFinal !== false && result[0]?.transcript)
+        .map(result => result[0].transcript.trim()).filter(Boolean).join(' ');
+      if (transcript) {
+        session.transcript = true;
+        onTranscript(transcript);
+      }
     };
     recognition.onerror = event => {
       if (!current()) return;

@@ -34,12 +34,57 @@ function descriptionFields(values) {
   return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim() || null]));
 }
 
-export function mountResources({ selected, user, refresh, onDenied, preview, canPrepareOperation, prepareOperation }) {
+export function mountResources({ selected, user, refresh, onDenied, preview, canPrepareOperation, prepareOperation,
+  playStoredDemo, currentPage }) {
   const demoHost = $('user-demos');
+  const controlDemos = $('control-stored-demos');
   let loaded = 0;
   const readDemo = (demo, unit) => Promise.all([
     api.commands(unit.id_vehiculo), request(pathFor('demos', demo.id_demo) + '/movimientos'),
   ]);
+  function orderedSteps(commands, ordered) {
+    const orders = new Set();
+    return ordered.map(movement => {
+      const matches = commands.filter(entry => Number(entry.id_comando) === Number(movement.id_comando));
+      const code = Number(matches[0]?.codigo);
+      const duration = Number(movement.duracion_ms);
+      const pause = Number(movement.pausa_ms ?? 0);
+      const order = Number(movement.orden);
+      if (matches.length !== 1 || Number(matches[0].activo) !== 1 ||
+          !Number.isInteger(code) || code < 1 || code > 9 ||
+          !Number.isInteger(order) || order < 1 || orders.has(order) ||
+          !Number.isInteger(duration) || duration < 0 || duration > 30000 ||
+          !Number.isInteger(pause) || pause < 0 || pause > 30000) return null;
+      orders.add(order);
+      return { code, commandId: Number(matches[0].id_comando), duration, pause };
+    });
+  }
+
+  function playbackButton(label, demo, unit, generation, feedback) {
+    const play = button(label, async () => {
+      if (play.disabled) return;
+      const page = currentPage();
+      play.disabled = true;
+      feedback.textContent = 'Cargando la secuencia…';
+      try {
+        const [commands, stored] = await readDemo(demo, unit);
+        if (generation !== loaded || selected() !== unit || currentPage() !== page) return;
+        const steps = orderedSteps(commands, [...stored].sort((a, b) => Number(a.orden) - Number(b.orden)));
+        if (!steps.length || !steps.every(Boolean)) throw new Error('La demo no tiene una secuencia válida para esta unidad.');
+        feedback.textContent = '';
+        if (!playStoredDemo(demo.nombre, unit.id_vehiculo, steps)) {
+          feedback.textContent = 'La demo requiere una secuencia compatible y un canal de operación inactivo o autorizado.';
+        }
+      } catch (error) {
+        if (generation !== loaded || currentPage() !== page) return;
+        feedback.textContent = error.message;
+        onDenied(error, unit);
+      } finally {
+        play.disabled = false;
+      }
+    });
+    return play;
+  }
   const write = (path, method, body) => {
     const csrf = user()?.csrf;
     if (!csrf) throw new Error('La sesión no incluye protección CSRF. Vuelve a iniciar sesión.');
@@ -95,21 +140,7 @@ export function mountResources({ selected, user, refresh, onDenied, preview, can
       const metadata = document.createElement('p');
       metadata.className = 'muted';
       metadata.textContent = ordered.length + ' movimientos · ' + total + ' ms en total';
-      const orders = new Set();
-      const steps = ordered.map(movement => {
-        const matches = commands.filter(entry => Number(entry.id_comando) === Number(movement.id_comando));
-        const code = Number(matches[0]?.codigo);
-        const duration = Number(movement.duracion_ms);
-        const pause = Number(movement.pausa_ms ?? 0);
-        const order = Number(movement.orden);
-        if (matches.length !== 1 || Number(matches[0].activo) !== 1 ||
-            !Number.isInteger(code) || code < 1 || code > 9 ||
-            !Number.isInteger(order) || order < 1 || orders.has(order) ||
-            !Number.isInteger(duration) || duration < 0 || duration > 30000 ||
-            !Number.isInteger(pause) || pause < 0 || pause > 30000) return null;
-        orders.add(order);
-        return { code, commandId: Number(matches[0].id_comando), duration, pause };
-      });
+      const steps = orderedSteps(commands, ordered);
       function commandSelect(value) {
         const select = document.createElement('select');
         select.name = 'id_comando';
@@ -203,6 +234,7 @@ export function mountResources({ selected, user, refresh, onDenied, preview, can
       const records = await request(pathFor('vehiculos', unit.id_vehiculo) + '/demos');
       if (generation !== loaded) return;
       demoHost.replaceChildren();
+      controlDemos.replaceChildren();
       if (!records.length) demoHost.textContent = 'Esta unidad aún no tiene demostraciones.';
       for (const demo of records) {
         if (demo.id_demo == null) continue;
@@ -234,7 +266,12 @@ export function mountResources({ selected, user, refresh, onDenied, preview, can
         details.addEventListener('toggle', () => {
           if (details.open && !movements.childNodes.length) void showMovements(movements, demo, unit, generation);
         });
-        article.append(title, description, details);
+        article.append(title, description);
+        if (status) {
+          article.append(playbackButton('Reproducir', demo, unit, generation, $('demo-result')));
+          controlDemos.append(playbackButton('Reproducir ' + demo.nombre, demo, unit, generation, $('preview-status')));
+        }
+        article.append(details);
         demoHost.append(article);
       }
     } catch (error) {
@@ -277,6 +314,7 @@ export function mountResources({ selected, user, refresh, onDenied, preview, can
   function clear() {
     loaded += 1;
     demoHost.replaceChildren();
+    controlDemos.replaceChildren();
     $('demo-form').hidden = true;
     $('demo-form').reset();
     $('unit-form').reset();

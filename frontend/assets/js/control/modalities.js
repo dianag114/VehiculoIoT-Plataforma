@@ -11,8 +11,8 @@ function icons(root) {
 
 const loaders = {
   vision: () => import('../gestos/camera-panel.js?v=diana-presentacion-20261210'),
-  sensor: () => import('../giroscopio/sensor-panel.js?v=diana-presentacion-20261210'),
-  voice: () => import('../voz/voice-panel.js?v=diana-presentacion-20261210'),
+  sensor: () => import('../giroscopio/sensor-panel.js?v=diana-controles-20261210'),
+  voice: () => import('../voz/voice-panel.js?v=diana-controles-20261210'),
 };
 
 const movementButtons = {

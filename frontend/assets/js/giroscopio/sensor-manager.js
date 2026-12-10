@@ -29,14 +29,15 @@ export class SensorManager {
   async start(signal) {
     if (!window.isSecureContext) throw new Error("Abre la página mediante HTTPS.");
     const {DeviceOrientationEvent, DeviceMotionEvent} = window;
-    if (!DeviceOrientationEvent) throw new Error("Sensores de orientación no disponibles en este navegador.");
+    if (!DeviceOrientationEvent && !DeviceMotionEvent) throw new Error("Sensores no disponibles en este navegador.");
     const [orientationAllowed, motionAllowed] = await Promise.all([
       permission(DeviceOrientationEvent), permission(DeviceMotionEvent)
     ]);
     signal?.throwIfAborted();
-    if (!orientationAllowed) throw new Error("Permiso de orientación denegado.");
-    window.addEventListener("deviceorientation", this.orientation);
+    if (!orientationAllowed && !motionAllowed) throw new Error("Permiso de sensores denegado.");
+    if (orientationAllowed) window.addEventListener("deviceorientation", this.orientation);
     if (motionAllowed) window.addEventListener("devicemotion", this.motion);
+    return { orientationAllowed, motionAllowed };
   }
 
   stop() {

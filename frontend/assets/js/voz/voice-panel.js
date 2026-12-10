@@ -1,6 +1,6 @@
 import { commandKeys, labels } from '../control/command-catalog.js';
-import { WakeVoice } from './wake-voice.js?v=diana-final-20261210';
-import { AudioManager } from './audio-manager.js';
+import { WakeVoice } from './wake-voice.js?v=diana-controles-20261210';
+import { AudioManager } from './audio-manager.js?v=diana-controles-20261210';
 import { interpretLocally } from './ai-client.js';
 import { voiceLimits } from './config.js';
 import { microphoneHelp, queryMicrophonePermission } from './microphone.js?v=diana-final-20261210';

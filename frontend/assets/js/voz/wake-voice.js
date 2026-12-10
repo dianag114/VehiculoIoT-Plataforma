@@ -69,6 +69,10 @@ export class WakeVoice {
     const session = { Speech, errors: 0, local: '', recognition: null };
     this.#session = session;
     this.#onStatus('Activando micrófono…', 'starting');
+    if (typeof Speech.available !== 'function') {
+      this.#listen(session);
+      return;
+    }
     try {
       session.local = await localModel(Speech);
     } catch {
@@ -116,6 +120,13 @@ export class WakeVoice {
     };
     recognition.onerror = ({ error }) => {
       if (!current() || ['no-speech', 'aborted'].includes(error)) return;
+      if (session.local && ['language-not-supported', 'network'].includes(error)) {
+        session.local = '';
+        session.recognition = null;
+        try { recognition.abort(); } catch { /* La sesión local ya cerró. */ }
+        this.#listen(session);
+        return;
+      }
       session.errors += 1;
       if (error === 'network' && session.errors < 3) return;
       this.stop();

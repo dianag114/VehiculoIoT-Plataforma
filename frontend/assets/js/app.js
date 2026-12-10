@@ -7,10 +7,10 @@ import { hasVerifiedSafetyContract } from './core/physical-release.js?v=diana-st
 import { monitorChannel, controlChannel } from './core/ws-client.js?v=diana-validacion-fisica-20261210';
 import { mountBank } from './core/bank.js?v=diana-final-20261210';
 import { commandKeys, labels } from './control/command-catalog.js';
-import { mountPractice } from './control/modalities.js?v=diana-presentacion-20261210';
-import { mountResources } from './administracion/resources.js?v=diana-validacion-fisica-20261210';
+import { mountPractice } from './control/modalities.js?v=diana-controles-20261210';
+import { mountResources } from './administracion/resources.js?v=diana-controles-20261210';
 import { mountLogin } from './auth/login.js';
-import { mountNavigation } from './core/router.js';
+import { mountNavigation } from './core/router.js?v=diana-controles-20261210';
 import { loadCatalog, renderCards } from './catalogo/catalog.js';
 
 const $ = id => document.getElementById(id);
@@ -99,6 +99,8 @@ const notice = message => { $('notice').textContent = message; };
 const resources = mountResources({
   selected: () => selected, user: () => user, refresh: loadUnits,
   preview: previewDemo,
+  playStoredDemo,
+  currentPage: () => navigation.current,
   canPrepareOperation: () => eligible() && hasVerifiedSafetyContract(releaseConfiguration),
   prepareOperation: preparePhysicalDemo,
   onDenied(error, unit) {
@@ -162,6 +164,7 @@ function refreshControls() {
   $('virtual-mode').textContent = virtualMode ? 'Salir de demostración virtual' : 'Demostración virtual';
   $('stop').disabled = transition || (!(virtualMode || preview) && (!deviceReady || !stopAvailable() || Boolean(stopOrder)));
   $('run-demo').disabled = !readyForDemo() || Boolean(demoRun);
+  $('control-stored-demos').hidden = !armed || virtualMode;
   bank.sync();
   mounted.get(method)?.update?.(telemetry);
 }
@@ -337,7 +340,8 @@ async function refreshMonitor(generation = epoch) {
       $('reported').textContent = '—';
       $('updated').textContent = 'Sin acceso';
       rows('history', [], []);
-      update({ confirmed: '—', requested: '—', result: 'Monitoreo restringido para esta unidad', wss: 'Sin acceso' });
+      setHardware('Monitoreo restringido');
+      update({ confirmed: '—', requested: '—', result: 'Monitoreo restringido para esta unidad', wss: 'Restringido por permisos' });
       closeMonitoring();
       closeControl();
       refreshQueued = false;
@@ -358,7 +362,7 @@ function monitor(generation) {
   let delay = 1000;
   update({ wss: 'Reconectando' });
   const connect = () => {
-    if (generation !== epoch || lockedSession || !selected) return;
+    if (generation !== epoch || lockedSession || !selected || monitorForbidden) return;
     update({ wss: 'Reconectando' });
     closeMonitor = monitorChannel(selected.id_vehiculo, event => {
       if (generation !== epoch) return;
@@ -795,7 +799,10 @@ function applyDevicePresence(connected) {
     [0, '0', false].includes(connected) ? 'Desconectado' : 'Sin verificar');
 }
 
-const navigation = mountNavigation({ onLeaveControl: suspend });
+const navigation = mountNavigation({
+  onLeaveControl: suspend,
+  onPage: page => { if (page === 'control') refreshControls(); },
+});
 
 function showPublicCatalog() {
   navigation.show(null, 'catalog');
@@ -819,6 +826,7 @@ async function startSession(profile) {
     const configuration = await api.mode().catch(() => null);
     releaseConfiguration = configuration;
     serverAllowsReal = configuration?.modo === 'wss';
+    setVirtualMode(user.rol === 'ADMINISTRADOR' || !hasVerifiedSafetyContract(configuration));
     await loadUnits();
   } catch (error) {
     if (error.status === 401) expireSession();
@@ -924,17 +932,22 @@ $('stop').addEventListener('click', () => {
 });
 $('virtual-mode').addEventListener('click', () => {
   if ($('virtual-mode').disabled) return;
+  setVirtualMode(!virtualMode);
+});
+
+function setVirtualMode(enabled) {
+  if (enabled === virtualMode) return;
   cancelDemoPreview();
   deactivateMethod();
   bank.reset();
-  virtualMode = !virtualMode;
+  virtualMode = enabled;
   stopVirtual();
   twin?.resetPose();
   $('pose').textContent = virtualMode ? 'Demostración virtual · sin hardware' : 'Pose estimada';
-  if (virtualMode) void loadTwin();
+  if (virtualMode && navigation.current === 'control') void loadTwin();
   else $('preview-status').textContent = '';
   refreshControls();
-});
+}
 $('presentation-demo').addEventListener('click', () => {
   const demonstration = [1, 3, 5, 7, 8, 6, 9].map(code => ({ code, duration: code === 9 ? 0 : 720, pause: 180 }));
   if (!previewDemo('Secuencia virtual de presentación', demonstration)) {
@@ -1095,6 +1108,21 @@ function preparePhysicalDemo(name, unit, steps) {
   return true;
 }
 
+function playStoredDemo(name, unit, steps) {
+  const compatible = steps.some(step => step.code !== 9) && steps.every((step, index) =>
+    step.code === 9 ? index === steps.length - 1 : step.duration === physicalPulseMs);
+  if (!virtualMode && compatible && !demoRun && operationSession.valid() && armed &&
+      !activeOrder && !stopOrder && !physicalNeedsStop && ready() && navigation.current === 'control' &&
+      Number(selected?.id_vehiculo) === Number(unit) &&
+      steps.every(({ code, commandId }) => commands.get(code) === commandId)) {
+    selectedDemo = { unit, steps };
+    $('physical-demo').hidden = false;
+    $('physical-demo-name').textContent = name;
+    void runPhysicalDemo();
+    return true;
+  }
+  return previewDemo(name, steps);
+}
 function readyForDemo() {
   return selectedDemo && Number(selected?.id_vehiculo) === Number(selectedDemo.unit) &&
     !activeOrder && !stopOrder && !physicalNeedsStop && !transition && !switchingMethod &&

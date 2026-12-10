@@ -1,4 +1,4 @@
-export function mountNavigation({ onLeaveControl }) {
+export function mountNavigation({ onLeaveControl, onPage = () => {} }) {
   const navigation = document.getElementById('navigation');
   const panels = {
     home: ['home'],
@@ -23,6 +23,7 @@ export function mountNavigation({ onLeaveControl }) {
       else button.removeAttribute('aria-current');
     }
     current = page;
+    onPage(page);
   }
 
   navigation.addEventListener('click', event => {
