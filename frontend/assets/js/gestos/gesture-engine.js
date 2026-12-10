@@ -65,6 +65,7 @@ export function measureHand(landmarks, { aspectRatio = 1, settings = gestureSett
   const extended = states.filter((state) => state === 'extended').length;
   const flexed = states.filter((state) => state === 'flexed').length;
   const index = vector(points[5], points[8]);
+  const upperIndex = vector(points[6], points[8]);
   const indexOnly = states[0] === 'extended' && extended === 1 && flexed >= 2;
   const verticalIndex = indexOnly && Math.abs(index.y) > Math.hypot(index.x, index.y) * settings.indexVerticalRatio;
   const pinchRatio = length(vector(points[4], points[8])) / palmLength;
@@ -89,6 +90,11 @@ export function measureHand(landmarks, { aspectRatio = 1, settings = gestureSett
     open: extended >= 3 && !(pinchShape && pinchRatio <= settings.pinchExitRatio),
     indexOnly,
     indexDirection: verticalIndex ? (index.y < 0 ? 'up' : 'down') : null,
+    steeringIndex: !verticalIndex && flexed >= 2 && states.slice(1).every(state => state !== 'extended') &&
+      digits.index.reach >= 0.78 && digits.index.angles.every(angle => angle !== null && angle >= 132) &&
+      Math.abs(index.y) >= palmLength * 0.25 &&
+      Math.abs(index.y) >= Math.hypot(index.x, index.y) * 0.62 &&
+      Math.sign(index.y) === Math.sign(upperIndex.y) ? (index.y < 0 ? 'up' : 'down') : null,
     heuristicConfidence: states.filter((state) => state !== 'uncertain').length / states.length,
   };
 }
@@ -157,7 +163,7 @@ function poseGesture(hand, neutral, commands, profile, settings, previous) {
   if (hand.indexDirection) return commands[hand.indexDirection] ?? null;
   const pinchThreshold = previous === 'EXCAVAR' ? settings.pinchExitRatio : settings.pinchEnterRatio;
   if (commands === mechanisms && hand.pinchShape && hand.pinchRatio <= pinchThreshold) return 'EXCAVAR';
-  if (!hand.open) return null;
+  if (!hand.open) return commands === steering ? steering[hand.steeringIndex] ?? null : null;
   const roll = relativeRoll(hand.inclination.roll, neutral.roll);
   // El video y el Canvas se muestran en espejo. Un giro positivo apunta a la izquierda visible.
   const tilt = roll > 0 ? commands.left : commands.right;

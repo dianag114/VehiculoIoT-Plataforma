@@ -3,16 +3,16 @@ import { commandKeys, labels } from './command-catalog.js';
 
 const views = { manual: 'control', vision: 'gestos', sensor: 'giroscopio', voice: 'voz' };
 const assets = new URL('../../', import.meta.url);
-const release = '?v=diana-final-20261210';
+const release = '?v=diana-sensores-20261210';
 
 function icons(root) {
   globalThis.lucide?.createIcons({ root, attrs: { 'aria-hidden': 'true' } });
 }
 
 const loaders = {
-  vision: () => import('../gestos/camera-panel.js?v=diana-presentacion-20261210'),
-  sensor: () => import('../giroscopio/sensor-panel.js?v=diana-controles-20261210'),
-  voice: () => import('../voz/voice-panel.js?v=diana-controles-20261210'),
+  vision: () => import('../gestos/camera-panel.js?v=diana-sensores-20261210'),
+  sensor: () => import('../giroscopio/sensor-panel.js?v=diana-sensores-20261210'),
+  voice: () => import('../voz/voice-panel.js?v=diana-sensores-20261210'),
 };
 
 const movementButtons = {

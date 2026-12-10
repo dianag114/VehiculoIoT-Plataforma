@@ -1,5 +1,5 @@
-import { commandKeys } from '../control/command-catalog.js';
-import { turnVerb, unsafeWords, voiceLimits, voicePatterns, wakeWord } from './config.js';
+import { commandKeys, virtualVoiceCodes } from '../control/command-catalog.js?v=diana-sensores-20261210';
+import { turnVerb, unsafeWords, voiceLimits, voicePatterns, wakeWord } from './config.js?v=diana-sensores-20261210';
 
 const directTurn = new RegExp('^' + turnVerb +
   '(?:(?:a|hacia|para) )?(?:(?:la|el lado) )?(izquierda|derecha|izquierdo|derecho)$');
@@ -35,5 +35,5 @@ export function interpretLocally(raw) {
   if (turn) candidates.push(turn);
   if (candidates.length !== 1) return null;
   const [key] = candidates;
-  return Object.freeze({ transcription, key, code: commandKeys.voice[key] });
+  return Object.freeze({ transcription, key, code: commandKeys.voice[key] ?? virtualVoiceCodes[key] });
 }

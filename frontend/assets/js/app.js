@@ -6,8 +6,8 @@ import { operationOrigin } from './core/config.js';
 import { hasVerifiedSafetyContract } from './core/physical-release.js?v=diana-stop-20261209';
 import { monitorChannel, controlChannel } from './core/ws-client.js?v=diana-validacion-fisica-20261210';
 import { mountBank } from './core/bank.js?v=diana-final-20261210';
-import { commandKeys, labels } from './control/command-catalog.js';
-import { mountPractice } from './control/modalities.js?v=diana-controles-estable-20261210';
+import { commandKeys, labels, virtualVoiceCodes, virtualCabinLabels } from './control/command-catalog.js?v=diana-sensores-20261210';
+import { mountPractice } from './control/modalities.js?v=diana-sensores-20261210';
 import { mountResources } from './administracion/resources.js?v=diana-controles-20261210';
 import { mountLogin } from './auth/login.js';
 import { mountNavigation } from './core/router.js?v=diana-controles-20261210';
@@ -55,7 +55,7 @@ let virtualMode = false;
 let monitorForbidden = false;
 let virtualSequence = 0;
 const virtualCabin = { cabinLeft: 10, cabinRight: 11 };
-const virtualLabels = { ...labels, 10: 'GIRAR CABINA IZQUIERDA', 11: 'GIRAR CABINA DERECHA',
+const virtualLabels = { ...labels, ...virtualCabinLabels,
   15: 'EXCAVAR CON LA PALA', 16: 'DESCARGAR LA PALA' };
 const physicalPulseMs = 200;
 const movementIntervalMs = 350;
@@ -570,6 +570,7 @@ function dispatch(origin, key) {
 function commandFor(origin, key) {
   return commandKeys[origin]?.[key] ?? (!virtualMode ? undefined :
     origin === 'sensor' ? virtualCabin[key] :
+    origin === 'voice' ? virtualVoiceCodes[key] :
     origin === 'vision' && [10, 11, 15, 16].includes(key) ? key : undefined);
 }
 

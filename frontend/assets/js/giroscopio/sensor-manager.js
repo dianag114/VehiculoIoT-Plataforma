@@ -13,13 +13,20 @@ function permission(eventType) {
 
 export class SensorManager {
   constructor(onOrientation, onMotion) {
-    this.orientation = event => {
+    let relativeAt = -Infinity;
+    const read = (event, absolute) => {
       const {alpha, beta, gamma} = event;
+      const time = performance.now();
       const valid = Number.isFinite(beta) && Number.isFinite(gamma) &&
         Math.abs(beta) <= 180 && Math.abs(gamma) <= 90;
+      if (absolute && time - relativeAt < 450) return;
+      if (valid && !absolute) relativeAt = time;
       const heading = Number.isFinite(alpha) && alpha >= 0 && alpha <= 360 ? alpha : null;
-      onOrientation(valid ? {alpha: heading, beta, gamma, time: performance.now()} : null);
+      const screenAngle = window.screen.orientation?.angle ?? (Number(window.orientation) || 0);
+      onOrientation(valid ? {alpha: heading, beta, gamma, screenAngle, time} : null);
     };
+    this.orientation = event => read(event, false);
+    this.absoluteOrientation = event => read(event, true);
     this.motion = event => onMotion({
       linear: xyz(event.acceleration), gravity: xyz(event.accelerationIncludingGravity),
       time: performance.now()
@@ -36,12 +43,14 @@ export class SensorManager {
     signal?.throwIfAborted();
     if (!orientationAllowed && !motionAllowed) throw new Error("Permiso de sensores denegado.");
     if (orientationAllowed) window.addEventListener("deviceorientation", this.orientation);
+    if (orientationAllowed) window.addEventListener("deviceorientationabsolute", this.absoluteOrientation);
     if (motionAllowed) window.addEventListener("devicemotion", this.motion);
     return { orientationAllowed, motionAllowed };
   }
 
   stop() {
     window.removeEventListener("deviceorientation", this.orientation);
+    window.removeEventListener("deviceorientationabsolute", this.absoluteOrientation);
     window.removeEventListener("devicemotion", this.motion);
   }
 }

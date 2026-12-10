@@ -3,6 +3,9 @@ export const labels = Object.freeze({
   5: 'SUBIR BRAZO', 6: 'BAJAR BRAZO', 7: 'ABRIR PALA', 8: 'CERRAR PALA', 9: 'DETENER',
 });
 
+export const virtualVoiceCodes = Object.freeze({ 'girar cabina izquierda': 10, 'girar cabina derecha': 11 });
+export const virtualCabinLabels = Object.freeze({ 10: 'GIRAR CABINA IZQUIERDA', 11: 'GIRAR CABINA DERECHA' });
+
 export const commandKeys = Object.freeze({
   manual: {
     forward: 1, reverse: 2, tracksLeft: 3, tracksRight: 4, raise: 5, lower: 6,

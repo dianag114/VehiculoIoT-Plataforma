@@ -1,5 +1,5 @@
-import { SensorManager } from './sensor-manager.js?v=diana-controles-20261210';
-import { calibrate, orientation, calibrateCabin, cabinOrientation } from './orientation-engine.js';
+import { SensorManager } from './sensor-manager.js?v=diana-sensores-20261210';
+import { calibrate, orientation, calibrateCabin, cabinOrientation } from './orientation-engine.js?v=diana-sensores-20261210';
 import { bucketSample, calibrateBucket, ShakeEngine } from './shake-engine.js';
 import { settings } from './config.js';
 import { commandKeys, labels } from '../control/command-catalog.js';
@@ -18,6 +18,7 @@ export function mount(host, bridge) {
     $('reading-' + field).textContent = Number.isFinite(value) ? value.toFixed(1) + unit : '—';
   }
   let held = false;
+  let pausedVirtual = false;
   let recalibrate = false;
   let calibrationStarted = 0;
   function release() {
@@ -30,7 +31,7 @@ export function mount(host, bridge) {
     enable.dataset.held = 'false';
   }
   enable.addEventListener('pointerdown', event => {
-    if (event.button !== 0) return;
+    if (bridge.isVirtual() || event.button !== 0) return;
     held = true;
     enable.dataset.held = 'true';
     enable.setPointerCapture(event.pointerId);
@@ -39,12 +40,21 @@ export function mount(host, bridge) {
     enable.addEventListener(event, release);
   }
   enable.addEventListener('keydown', event => {
-    if (event.key !== ' ' && event.key !== 'Enter') return;
+    if (bridge.isVirtual() || (event.key !== ' ' && event.key !== 'Enter')) return;
     event.preventDefault();
     held = true;
     enable.dataset.held = 'true';
   });
   enable.addEventListener('keyup', release);
+  enable.addEventListener('click', () => {
+    if (!bridge.isVirtual() || !run) return;
+    pausedVirtual = !pausedVirtual;
+    if (pausedVirtual) {
+      bridge.stop();
+      gesture.textContent = requested.textContent = 'DETENER';
+    } else requestCalibration();
+    update();
+  });
   function requestCalibration() {
     release();
     recalibrate = true;
@@ -76,6 +86,15 @@ export function mount(host, bridge) {
     gesture.textContent = requested.textContent = '—';
   }
 
+  function update() {
+    $('enable-label').textContent = bridge.isVirtual()
+      ? pausedVirtual ? 'Reanudar simulación' : 'Pausar simulación'
+      : 'Mantener para habilitar';
+    $('control-hint').textContent = bridge.isVirtual()
+      ? 'La simulación responde al calibrar los sensores.'
+      : 'Mantén pulsado para habilitar el control autorizado.';
+  }
+
   button.addEventListener('click', async () => {
     if (run) {
       bridge.stop();
@@ -85,6 +104,8 @@ export function mount(host, bridge) {
 
     const controller = new AbortController();
     run = controller;
+    pausedVirtual = false;
+    update();
     const calibration = [];
     const motionFrames = [];
     let shake = new ShakeEngine();
@@ -95,6 +116,7 @@ export function mount(host, bridge) {
     let lastReading = performance.now();
     let lastMotion = lastReading;
     let permissions;
+    let angle;
 
     function resetCalibration() {
       clearTimeout(pulseTimer);
@@ -109,7 +131,8 @@ export function mount(host, bridge) {
       const cabin = { cabinLeft: 'GIRAR CABINA IZQUIERDA', cabinRight: 'GIRAR CABINA DERECHA' };
       const label = labels[commandKeys.sensor[key]] || (bridge.isVirtual() ? cabin[key] : undefined);
       gesture.textContent = label ?? 'Giro de cabina sin comando en la unidad';
-      if (label && held && bridge.canPropose(key) && bridge.dispatch(key)) requested.textContent = label;
+      const enabled = bridge.isVirtual() ? !pausedVirtual : held;
+      if (label && enabled && bridge.canPropose(key) && bridge.dispatch(key)) requested.textContent = label;
     }
 
     function propose(key, time) {
@@ -134,6 +157,11 @@ export function mount(host, bridge) {
 
     const manager = new SensorManager(reading => {
       if (!reading) return;
+      if (angle !== undefined && angle !== reading.screenAngle) {
+        bridge.stop();
+        requestCalibration();
+      }
+      angle = reading.screenAngle;
       if (recalibrate) resetCalibration();
       sample = reading;
       for (const field of fields.slice(0, 3)) showReading(field, reading[field], '°');
@@ -153,7 +181,7 @@ export function mount(host, bridge) {
       }
       const result = mode.value === 'cabin'
         ? cabinOrientation(reading, neutral, filtered, active)
-        : orientation(reading, neutral, filtered, active);
+        : orientation(reading, neutral, filtered, active, true);
       filtered = result.filtered;
       if (active !== 'up' && active !== 'down') propose(result.key, reading.time);
     }, motion => {
@@ -224,6 +252,7 @@ export function mount(host, bridge) {
         }
         if (waitingForData) return;
         waitingForData = true;
+        if (active !== 'stop') bridge.stop();
         release();
         requestCalibration();
         status.textContent = 'Esperando lecturas del sensor. Verifica los permisos y la compatibilidad.';
@@ -233,5 +262,6 @@ export function mount(host, bridge) {
     }
   });
 
-  return { deactivate };
+  update();
+  return { deactivate, update };
 }

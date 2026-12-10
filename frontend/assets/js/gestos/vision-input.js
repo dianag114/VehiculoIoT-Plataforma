@@ -1,5 +1,5 @@
 import { createHandTracker } from './hand-tracker.js';
-import { calibrateNeutral, interpret, stableNeutral, averageNeutral } from './gesture-engine.js';
+import { calibrateNeutral, interpret, stableNeutral, averageNeutral } from './gesture-engine.js?v=diana-sensores-20261210';
 import { gestureNames } from './gesture-config.js';
 
 const commands = { ADELANTE: 1, 'ATRÁS': 2, ORUGAS_IZQUIERDA: 3, ORUGAS_DERECHA: 4 };

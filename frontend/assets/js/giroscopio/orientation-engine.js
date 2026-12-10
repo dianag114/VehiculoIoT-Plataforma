@@ -10,9 +10,17 @@ export function worldUp({beta, gamma}) {
   return {x: -Math.cos(b) * Math.sin(g), y: Math.sin(b), z: Math.cos(b) * Math.cos(g)};
 }
 
+function screenUp(sample) {
+  const up = worldUp(sample);
+  const angle = (sample.screenAngle || 0) * radians;
+  const cosine = Math.cos(angle);
+  const sine = Math.sin(angle);
+  return {x: up.x * cosine + up.y * sine, y: up.y * cosine - up.x * sine, z: up.z};
+}
+
 export function phonePose(sample) {
   if (!sample || !Number.isFinite(sample.beta) || !Number.isFinite(sample.gamma)) return null;
-  const up = worldUp(sample);
+  const up = screenUp(sample);
   if (up.y < 0.3) return null;
 
   // Proyectar la normal de la pantalla elimina el efecto de girar el teléfono como un volante.
@@ -27,7 +35,7 @@ export function phonePose(sample) {
 
 export function calibrate(samples) {
   if (samples.length < 5 || samples.at(-1).time - samples[0].time < 350) return null;
-  if (samples.some(sample => worldUp(sample).y < 0.5)) return null;
+  if (samples.some(sample => screenUp(sample).y < 0.5)) return null;
   const poses = samples.map(phonePose);
   if (poses.some(pose => !pose)) return null;
 
@@ -51,13 +59,14 @@ const definitions = [
   ["gamma", settings.tiltThreshold, "right", "left"]
 ];
 
-export function orientation(sample, neutral, previous, active) {
+export function orientation(sample, neutral, previous, active, tracksOnly = false) {
   const pose = phonePose(sample);
   if (!pose) return {filtered: {}, key: "conflict"};
 
   const filtered = {};
   const candidates = [];
   for (const [axis, threshold, positive, negative] of definitions) {
+    if (tracksOnly && axis === "alpha") continue;
     if (pose[axis] === null || neutral[axis] === null) continue;
     // El rumbo matemático aumenta en sentido contrario al giro hacia la derecha.
     const offset = axis === "alpha" ? neutral[axis] - pose[axis] : pose[axis] - neutral[axis];
@@ -78,7 +87,7 @@ export function orientation(sample, neutral, previous, active) {
 
 export function cabinRoll(sample) {
   if (!sample) return null;
-  const up = worldUp(sample);
+  const up = screenUp(sample);
   if (!(Math.hypot(up.x, up.y) >= 0.60)) return null;
   return -Math.atan2(up.x, up.y) / radians;
 }
