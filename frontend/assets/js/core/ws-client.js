@@ -1,4 +1,4 @@
-import {API_BASE,endpoints} from './config.js';
+import {API_BASE,endpoints} from './config.js?v=diana-historial-20261210';
 
 export function controlChannel(id, onStatus = ()=>{}) {
   if(location.origin !== API_BASE) throw new Error('Abre la plataforma en el dominio HTTPS del servidor');
@@ -28,10 +28,10 @@ export function controlChannel(id, onStatus = ()=>{}) {
     });
   }
   return {catalog:()=>request({tipo:'catalogo'}),status:id=>request({tipo:'estado',id}),
-    order:(command,operationId,csrf,key=crypto.randomUUID())=>request({
-      tipo:'orden',id_comando:command,operation_id:operationId,csrf,clave:key
+    order:(command,operationId,csrf,key=crypto.randomUUID(),modalidad)=>request({
+      tipo:'orden',id_comando:command,operation_id:operationId,csrf,clave:key,modalidad
     }),
-    stop:(csrf,key=crypto.randomUUID())=>request({tipo:'detener',csrf,clave:key}),
+    stop:(csrf,key=crypto.randomUUID(),modalidad)=>request({tipo:'detener',csrf,clave:key,modalidad}),
     bankPulse:(code,stop,csrf)=>request({tipo:'banco_pulso',codigo:code,
       parada_id:stop,armado_local:true,csrf}),
     requestOperation:csrf=>request({

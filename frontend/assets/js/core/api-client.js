@@ -1,4 +1,4 @@
-import { API_BASE, endpoints } from './config.js';
+import { API_BASE, endpoints } from './config.js?v=diana-historial-20261210';
 
 export async function request(path, {
   method = 'GET', body, signal, csrf, credentials = 'include',

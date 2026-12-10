@@ -1,0 +1,114 @@
+--- a/app/routers/control_ws.py
++++ b/app/routers/control_ws.py
+@@ -38,6 +38,13 @@
+ }
+ PREFIX = "wss-"
+ BANK_PREFIX = "wss-banco-"
++ACK_ORIGIN = "ESP8266_ACK"
++MODALITIES = ("manual", "vision", "sensor", "voice", "demo")
++
++
++def history_origin(idempotency):
++    _, _, modality = idempotency.partition(":")
++    return ACK_ORIGIN + ":" + modality if modality in MODALITIES else ACK_ORIGIN
+ BANK_VEHICLE = 1
+ BANK_STOP_TTL = timedelta(seconds=15)
+ ORDER_TTL = timedelta(seconds=3)
+@@ -226,8 +233,16 @@
+                 })
+             except ValidationError:
+                 raise HTTPException(422, "Orden inválida") from None
+-            result = orders.accept_order(vehicle_id, body.model_copy(update={"clave": PREFIX + digest(body.clave)}),
+-                                         person, db, validate_command=physical_command)
++            modality = message.get("modalidad")
++            if modality is not None and modality not in MODALITIES:
++                raise HTTPException(422, "Modalidad de control no válida")
++            base_key = PREFIX + digest(body.clave)
++            variants = (base_key, *(base_key + ":" + name for name in MODALITIES))
++            key = base_key if modality is None else base_key + ":" + modality
++            result = orders.accept_order(
++                vehicle_id, body.model_copy(update={"clave": key}), person, db,
++                validate_command=physical_command, equivalent_keys=tuple(k for k in variants if k != key),
++            )
+             if op == "detener" and panel is not None:
+                 panel.stop_id = result["id"]
+             return view(result)
+@@ -239,7 +254,10 @@
+                 raise HTTPException(404, "Orden no disponible")
+             if row.estado in orders.PENDING:
+                 expire_physical_order(row, now())
+-            return view(orders.order_status(vehicle_id, key, person, db))
++            response = view(orders.order_status(vehicle_id, key, person, db))
++            if response["estado"] == "CONFIRMADO" and response["confirmado"]:
++                response["latencia_orden_ack_ms"] = round((row.actualizado - row.creado).total_seconds() * 1000)
++            return response
+         raise HTTPException(422, "Mensaje no admitido")
+ 
+ 
+@@ -332,7 +350,7 @@
+             row.estado, row.actualizado = "RECHAZADO_DISPOSITIVO", now()
+             db.commit()
+             return {"tipo": "ack_recibido", "id": row.id}
+-        orders.write_history(db, row, "ESP8266_ACK")
++        orders.write_history(db, row, history_origin(row.idempotency))
+         set_vehicle_state(db, vehicle_id, True, row.command_id)
+         row.estado, row.reportado, row.actualizado = "CONFIRMADO", True, now()
+         db.commit()
+--- a/app/routers/api.py
++++ b/app/routers/api.py
+@@ -1,10 +1,11 @@
++from datetime import datetime, timezone
+ from typing import Optional
+ 
+ import mysql.connector
+ from fastapi import APIRouter, HTTPException, Query, Depends
+ from app.access.permissions import operational_access, visible_ids
+ from app.access.db import get_db
+-from app.routers.control_ws import device_is_online, enabled as physical_wss_enabled
++from app.routers.control_ws import ACK_ORIGIN, MODALITIES, device_is_online, enabled as physical_wss_enabled
+ from pydantic import BaseModel, Field
+ 
+ from app.db.connection import get_connection
+@@ -301,11 +302,22 @@
+ def consultar_historial(
+     id_vehiculo: int,
+     limite: int = Query(default=10, ge=1, le=10),
++    fisico: bool = False,
+ ):
+     filas = ejecutar_sp("sp_obtener_historial", (id_vehiculo,))
++    if fisico:
++        filas = [row for row in filas if row["origen"].partition(":")[0] == ACK_ORIGIN]
+ 
+     # El procedimiento ya ordena el historial del más reciente
+     # al más antiguo. La API devuelve como máximo diez registros.
++    for row in filas[:limite]:
++        origin, _, modality = row["origen"].partition(":")
++        if origin == ACK_ORIGIN:
++            row["origen"] = origin
++            row["modalidad"] = modality if modality in MODALITIES else None
++            timestamp = row["fecha_hora"]
++            if isinstance(timestamp, datetime):
++                row["fecha_hora_utc"] = timestamp.replace(tzinfo=timezone.utc) if timestamp.tzinfo is None else timestamp
+     return filas[:limite]
+ 
+ 
+--- a/app/services/simulation.py
++++ b/app/services/simulation.py
+@@ -77,7 +77,7 @@
+     return accept_order(vehicle_id, body, person, db)
+ 
+ 
+-def accept_order(vehicle_id, body, person, db, validate_command=command):
++def accept_order(vehicle_id, body, person, db, validate_command=command, equivalent_keys=()):
+     unit = lock_unit(db, vehicle_id)  # Orden de bloqueo único para aceptar, entregar y confirmar.
+     owner(db, person, unit)
+     cmd = validate_command(db, vehicle_id, body.id_comando)
+@@ -85,7 +85,7 @@
+     # Lectura actual bajo bloqueo: el snapshot de autenticación puede ser anterior
+     # al commit de otra petición concurrente con la misma clave en MySQL.
+     previous = db.scalar(select(Execution).where(Execution.session_hash == person.session_hash,
+-                                                Execution.idempotency == body.clave).with_for_update())
++                                                Execution.idempotency.in_((body.clave, *equivalent_keys))).with_for_update())
+     if previous:
+         if previous.vehicle_id != vehicle_id or previous.command_id != cmd.id_comando:
+             raise HTTPException(409, 'Clave de idempotencia usada para otra orden')

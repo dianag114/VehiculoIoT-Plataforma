@@ -11,7 +11,7 @@ export const endpoints = Object.freeze({
   mode: '/api/control/modo',
   commands: id => '/api/vehiculos/' + encodeURIComponent(id) + '/comandos',
   state: id => '/api/vehiculos/' + encodeURIComponent(id) + '/estado',
-  history: id => '/api/vehiculos/' + encodeURIComponent(id) + '/historial?limite=10',
+  history: id => '/api/vehiculos/' + encodeURIComponent(id) + '/historial?limite=10&fisico=true',
   control: id => WS_BASE + '/ws/control/' + encodeURIComponent(id),
   monitor: id => WS_BASE + '/ws/monitoreo/' + encodeURIComponent(id),
 });

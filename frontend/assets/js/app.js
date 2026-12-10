@@ -1,13 +1,13 @@
 import { mountDashboard } from './administracion/dashboard.js';
 import { createOperationSession } from './core/operation-session.js?v=diana-validacion-fisica-20261210';
-import { readableCommand, readableDate, readableOrigin } from './monitoreo/format.js';
-import { api } from './core/api-client.js';
-import { operationOrigin } from './core/config.js';
+import { readableCommand, readableDate } from './monitoreo/format.js';
+import { api } from './core/api-client.js?v=diana-historial-20261210';
+import { operationOrigin } from './core/config.js?v=diana-historial-20261210';
 import { hasVerifiedSafetyContract } from './core/physical-release.js?v=diana-stop-20261209';
-import { monitorChannel, controlChannel } from './core/ws-client.js?v=diana-validacion-fisica-20261210';
+import { monitorChannel, controlChannel } from './core/ws-client.js?v=diana-historial-20261210';
 import { mountBank } from './core/bank.js?v=diana-final-20261210';
 import { commandKeys, labels, virtualVoiceCodes, virtualCabinLabels } from './control/command-catalog.js?v=diana-sensores-20261210';
-import { mountPractice } from './control/modalities.js?v=diana-sensores-20261210';
+import { mountPractice } from './control/modalities.js?v=diana-historial-20261210';
 import { mountResources } from './administracion/resources.js?v=diana-controles-20261210';
 import { mountLogin } from './auth/login.js';
 import { mountNavigation } from './core/router.js?v=diana-controles-20261210';
@@ -15,6 +15,23 @@ import { loadCatalog, renderCards } from './catalogo/catalog.js';
 
 const $ = id => document.getElementById(id);
 const mounted = new Map();
+const modalityNames = Object.freeze({
+  manual: 'Manual', vision: 'Gestos', sensor: 'Giroscopio', voice: 'Ruki',
+  demo: 'Demo', banco: 'Banco de pruebas',
+});
+const virtualHistory = [];
+let virtualMovement = false;
+function recordVirtual(code, modality) {
+  virtualHistory.unshift({
+    comando: virtualLabels[code],
+    modalidad: modalityNames[modality] ?? '—',
+    fecha_hora: readableDate(new Date().toISOString()),
+    estado: 'Ejecutado en el gemelo',
+  });
+  virtualHistory.splice(10);
+  rows('virtual-history', virtualHistory, ['comando', 'modalidad', 'fecha_hora', 'estado']);
+  $('virtual-history-empty').textContent = '';
+}
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 let user, selected, twin, closeMonitor, monitorTimer, reconnectTimer;
 let method = 'manual';
@@ -306,11 +323,14 @@ async function refreshMonitor(generation = epoch) {
     if (generation !== epoch) return;
     if (requestedPresence === presenceRevision) applyDevicePresence(state.conectado);
     $('updated').textContent = readableDate(state.fecha_actualizacion);
-    rows('history', history.slice(0, 10).map(item => ({
-      ...item, comando: readableCommand(item.comando), fecha_hora: readableDate(item.fecha_hora),
-      origen: readableOrigin(item.origen),
-    })), ['codigo', 'comando', 'fecha_hora', 'origen']);
-    $('empty').textContent = history.length ? '' : 'Sin movimientos registrados';
+    rows('history', history.filter(item => item.origen === 'ESP8266_ACK').slice(0, 10).map(item => ({
+      comando: readableCommand(item.comando),
+      modalidad: modalityNames[item.modalidad] ?? '—',
+      fecha_hora: readableDate(item.fecha_hora_utc ?? item.fecha_hora),
+      estado: 'Confirmado',
+      confirmacion: 'ESP8266 · ACK',
+    })), ['comando', 'modalidad', 'fecha_hora', 'estado', 'confirmacion']);
+    $('empty').textContent = history.some(item => item.origen === 'ESP8266_ACK') ? '' : 'Sin movimientos físicos confirmados';
     const acknowledgments = history
       .filter(item => item.origen === 'ESP8266_ACK' && Number.isSafeInteger(Number(item.id_historial)))
       .sort((a, b) => Number(a.id_historial) - Number(b.id_historial));
@@ -466,7 +486,7 @@ async function connectControl() {
   }
 }
 
-async function sendPhysical(code, socket, commandId, csrf, bankStopId) {
+async function sendPhysical(code, socket, commandId, csrf, bankStopId, modality) {
   const current = connectionEpoch;
   const sequence = physicalSequence;
   const stillCurrent = () => current === connectionEpoch && socket === channel && sequence === physicalSequence;
@@ -474,12 +494,12 @@ async function sendPhysical(code, socket, commandId, csrf, bankStopId) {
   report('Solicitud WSS · ' + labels[code]);
   try {
     let result;
-    if (code === 9) result = await socket.stop(csrf);
+    if (code === 9) result = await socket.stop(csrf, undefined, modality);
     else if (bankStopId) result = await socket.bankPulse(code, bankStopId, csrf);
     else {
       const authorization = operationSession.orderId();
       if (!authorization) return false;
-      result = await socket.order(commandId, authorization, csrf);
+      result = await socket.order(commandId, authorization, csrf, undefined, modality);
     }
     const id = result.id;
     report(result.estado ?? 'Respuesta WSS recibida');
@@ -504,7 +524,7 @@ async function sendPhysical(code, socket, commandId, csrf, bankStopId) {
   return false;
 }
 
-function issueStop(force = false) {
+function issueStop(force = false, modality) {
   interruptDemo();
   cancelDemoPreview();
   twin?.stop();
@@ -516,7 +536,7 @@ function issueStop(force = false) {
   const connection = connectionEpoch;
   physicalNeedsStop = false;
   physicalSequence += 1;
-  stopOrder = sendPhysical(9, channel, undefined, user.csrf).then(confirmed => {
+  stopOrder = sendPhysical(9, channel, undefined, user.csrf, undefined, modality).then(confirmed => {
     if (!confirmed && connection === connectionEpoch) {
       physicalNeedsStop = true;
       disarm();
@@ -530,8 +550,8 @@ function issueStop(force = false) {
   return stopOrder;
 }
 
-function requestStop(force = true) {
-  return issueStop(force);
+function requestStop(force = true, modality) {
+  return issueStop(force, modality);
 }
 
 function emergencyStop() {
@@ -545,10 +565,10 @@ function dispatch(origin, key) {
       navigation.current !== 'control') return false;
   const code = commandFor(origin, key);
   if (!code) return false;
-  if (virtualMode) return playVirtual(code);
+  if (virtualMode) return playVirtual(code, origin);
   if (code === 9) {
     if (!stopAvailable()) return false;
-    void requestStop(true);
+    void requestStop(true, origin);
     disarm();
     return true;
   }
@@ -564,7 +584,7 @@ function dispatch(origin, key) {
 
     return true;
   }
-  return Boolean(dispatchMovement(code));
+  return Boolean(dispatchMovement(code, origin));
 }
 
 function commandFor(origin, key) {
@@ -574,7 +594,7 @@ function commandFor(origin, key) {
     origin === 'vision' && [10, 11, 15, 16].includes(key) ? key : undefined);
 }
 
-function dispatchMovement(code) {
+function dispatchMovement(code, modality) {
 
   if (physicalNeedsStop || activeOrder || stopOrder) {
     update({ result: 'Orden en curso. Espera DETENER antes de otro movimiento.' });
@@ -597,7 +617,7 @@ function dispatchMovement(code) {
     }
   }, 750);
   activeOrder = sendPhysical(
-    code, channel, commands.get(code), user.csrf
+    code, channel, commands.get(code), user.csrf, undefined, modality
   ).then(confirmed => {
 
     if (sequence !== physicalSequence ||
@@ -659,7 +679,7 @@ function createBridge(name) {
     stop: () => {
       if (method !== name || switchingMethod) return;
       if (virtualMode) {
-        stopVirtual();
+        stopVirtual(name);
         return;
       }
 
@@ -924,10 +944,10 @@ $('arm').addEventListener('click', async () => {
 $('stop').addEventListener('click', () => {
   if (virtualMode || preview) {
     cancelDemoPreview('Simulación detenida');
-    stopVirtual();
+    stopVirtual(method);
     return;
   }
-  void requestStop();
+  void requestStop(true, method);
   deactivateMethod();
   disarm();
 });
@@ -1016,24 +1036,31 @@ function loadTwin() {
   return twinLoading;
 }
 
-function stopVirtual() {
+function stopVirtual(modality, explicit = false) {
   virtualSequence += 1;
   twin?.stop();
+  if (twin && modality && (virtualMovement || explicit)) recordVirtual(9, modality);
+  virtualMovement = false;
   if (virtualMode) $('preview-status').textContent = 'Simulación · DETENER';
 }
 
-function playVirtual(code) {
+function playVirtual(code, modality) {
   if (!virtualLabels[code] || preview) return false;
   if (code === 9) {
-    stopVirtual();
+    stopVirtual(modality, true);
     return true;
   }
   const sequence = ++virtualSequence;
   $('preview-status').textContent = 'Simulación · ' + virtualLabels[code];
   void loadTwin().then(() => {
     if (!virtualMode || preview || sequence !== virtualSequence) return;
-    if (twin) twin.move(code, 650);
-    else $('preview-status').textContent = 'Simulación no disponible: el navegador no pudo abrir el modelo 3D.';
+    if (!twin) {
+      $('preview-status').textContent = 'Simulación no disponible: el navegador no pudo abrir el modelo 3D.';
+      return;
+    }
+    twin.move(code, 650);
+    virtualMovement = true;
+    recordVirtual(code, modality);
   });
   return true;
 }
@@ -1078,6 +1105,7 @@ function previewDemo(name, steps) {
       }
       $('preview-status').textContent = name + ' · ' + session.index + '/' + steps.length + ' · ' + virtualLabels[step.code];
       twin.move(step.code, step.duration);
+      recordVirtual(step.code, 'demo');
       session.timer = setTimeout(next, step.duration + step.pause);
     }
     next();
@@ -1163,7 +1191,7 @@ async function runPhysicalDemo() {
     }
     if (step.code === 9) break;
     status.textContent = 'Paso ' + (index + 1) + '/' + steps.length + ' · ' + labels[step.code];
-    const outcome = dispatchMovement(step.code);
+    const outcome = dispatchMovement(step.code, 'demo');
     if (!outcome || !await outcome) {
       if (demoRun === session) void emergencyStop();
       return;

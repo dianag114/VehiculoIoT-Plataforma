@@ -75,7 +75,7 @@ export class ShakeEngine {
     return true;
   }
 
-  update(value, time, {length = Math.abs(value), estimated = false} = {}) {
+  update(value, time, {length = Math.abs(value), estimated = false} = {}, virtual = false) {
     if (this.blockedUntil) {
       this.quietSince = length < 2 ? (this.quietSince ?? time) : null;
       if (time < this.blockedUntil || this.quietSince === null || time - this.quietSince < 120) return {busy: false};
@@ -91,7 +91,10 @@ export class ShakeEngine {
       return {busy: Boolean(this.phase)};
     }
     const elapsed = time - this.phase.time;
-    if (!this.phase.confirmed) {
+    // Con muestras espaciadas la primera cresta puede ocupar un solo evento.
+    const sparseRebound = virtual && sign !== this.phase.sign && elapsed >= 30 &&
+      magnitude >= 2.1 && magnitude >= length * 0.55;
+    if (!this.phase.confirmed && !sparseRebound) {
       if (sign === this.phase.sign && magnitude >= launchThreshold * 0.7 &&
           magnitude >= length * 0.5 && elapsed >= confirmationMs) {
         this.phase.confirmed = true;

@@ -1,5 +1,5 @@
 import { SensorManager } from './sensor-manager.js?v=diana-sensores-20261210';
-import { calibrate, orientation, calibrateCabin, cabinOrientation } from './orientation-engine.js?v=diana-sensores-20261210';
+import { calibrate, orientation, calibrateCabin, cabinOrientation } from './orientation-engine.js?v=diana-historial-20261210';
 import { bucketSample, calibrateBucket, ShakeEngine } from './shake-engine.js';
 import { settings } from './config.js';
 import { commandKeys, labels } from '../control/command-catalog.js';
@@ -174,14 +174,14 @@ export function mount(host, bridge) {
         while (reading.time - calibration[0].time > 650) calibration.shift();
         neutral = mode.value === 'cabin' ? calibrateCabin(calibration) : calibrate(calibration);
         if (neutral) {
-          if (mode.value === 'cabin') neutral.threshold = Math.min(neutral.threshold, settings.yawThreshold);
+          if (mode.value === 'cabin') neutral.threshold = bridge.isVirtual() ? 7 : Math.min(neutral.threshold, settings.yawThreshold);
           calibrationStatus.textContent = 'Sensores calibrados';
         }
         return;
       }
       const result = mode.value === 'cabin'
         ? cabinOrientation(reading, neutral, filtered, active)
-        : orientation(reading, neutral, filtered, active, true);
+        : orientation(reading, neutral, filtered, active, true, bridge.isVirtual());
       filtered = result.filtered;
       if (active !== 'up' && active !== 'down') propose(result.key, reading.time);
     }, motion => {
@@ -196,7 +196,7 @@ export function mount(host, bridge) {
       const orientationFresh = sample && motion.time - sample.time <= settings.freshness;
       if (!bucketReference) {
         motionFrames.push(motion);
-        while (motionFrames.length > 30 || motion.time - motionFrames[0].time > 650) motionFrames.shift();
+        while (motion.time - motionFrames[0].time > 650) motionFrames.shift();
         bucketReference = calibrateBucket(motionFrames, orientationFresh ? sample : null);
         if (bucketReference) calibrationStatus.textContent = 'Sensores calibrados';
         return;
@@ -204,7 +204,7 @@ export function mount(host, bridge) {
       if (!orientationFresh && !bucketReference.gravity && !bridge.isVirtual()) return;
       const acceleration = bucketSample(motion, orientationFresh ? sample : null, bucketReference);
       if (!acceleration) return;
-      const { key } = shake.update(acceleration.vertical, motion.time, acceleration);
+      const { key } = shake.update(acceleration.vertical, motion.time, acceleration, bridge.isVirtual());
       if (!key || active !== 'stop') return;
       active = key;
       showCommand(key);

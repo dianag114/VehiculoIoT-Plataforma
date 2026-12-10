@@ -144,12 +144,18 @@
           <div><small>Dispositivo físico</small><strong id="connected">—</strong></div>
         </div>
         <p class="muted">Actualización <time id="updated">—</time></p>
-        <h3>Últimos 10 movimientos registrados</h3>
+        <h3>Últimos 10 movimientos físicos registrados</h3>
         <div class="table-wrap"><table>
-          <thead><tr><th scope="col">Código</th><th scope="col">Comando</th><th scope="col">Fecha y hora</th><th scope="col">Origen</th></tr></thead>
+          <thead><tr><th scope="col">Movimiento</th><th scope="col">Modalidad</th><th scope="col">Fecha y hora de México</th><th scope="col">Estado</th><th scope="col">Confirmación</th></tr></thead>
           <tbody id="history"></tbody>
         </table></div>
         <p id="empty" class="muted">Sin registros consultados</p>
+        <h3>Últimos 10 movimientos virtuales de esta sesión</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th scope="col">Movimiento</th><th scope="col">Modalidad</th><th scope="col">Fecha y hora de México</th><th scope="col">Estado</th></tr></thead>
+          <tbody id="virtual-history"></tbody>
+        </table></div>
+        <p id="virtual-history-empty" class="muted">Sin movimientos virtuales</p>
       </div>
     </details>
     <section id="admin" class="panel" hidden>
@@ -212,6 +218,6 @@
   </main>
   </div>
   <footer>Desarrollado por Diana Laura González Rivera · 2026.</footer>
-  <script type="module" src="./assets/js/app.js?v=diana-sensores-20261210"></script>
+  <script type="module" src="./assets/js/app.js?v=diana-historial-20261210"></script>
 </body>
 </html>

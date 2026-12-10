@@ -59,7 +59,7 @@ const definitions = [
   ["gamma", settings.tiltThreshold, "right", "left"]
 ];
 
-export function orientation(sample, neutral, previous, active, tracksOnly = false) {
+export function orientation(sample, neutral, previous, active, tracksOnly = false, virtual = false) {
   const pose = phonePose(sample);
   if (!pose) return {filtered: {}, key: "conflict"};
 
@@ -74,7 +74,8 @@ export function orientation(sample, neutral, previous, active, tracksOnly = fals
     const prior = previous?.[axis] ?? value;
     filtered[axis] = wrap(prior + 0.44 * wrap(value - prior));
     const key = filtered[axis] >= 0 ? positive : negative;
-    if (Math.abs(filtered[axis]) >= threshold - (active === key ? settings.hysteresis : 0)) {
+    const entry = virtual && key === "forward" ? 5.5 : threshold;
+    if (Math.abs(filtered[axis]) >= entry - (active === key ? settings.hysteresis : 0)) {
       candidates.push({key, strength: Math.abs(filtered[axis]) / threshold});
     }
   }
