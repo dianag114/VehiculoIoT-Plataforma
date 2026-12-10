@@ -7,7 +7,7 @@ import { hasVerifiedSafetyContract } from './core/physical-release.js?v=diana-st
 import { monitorChannel, controlChannel } from './core/ws-client.js?v=diana-historial-20261210';
 import { mountBank } from './core/bank.js?v=diana-final-20261210';
 import { commandKeys, labels, virtualVoiceCodes, virtualCabinLabels } from './control/command-catalog.js?v=diana-sensores-20261210';
-import { mountPractice } from './control/modalities.js?v=diana-cabina-20261210';
+import { mountPractice } from './control/modalities.js?v=diana-monitor-20261210';
 import { mountResources } from './administracion/resources.js?v=diana-controles-20261210';
 import { mountLogin } from './auth/login.js';
 import { mountNavigation } from './core/router.js?v=diana-controles-20261210';
@@ -23,7 +23,7 @@ const virtualHistory = [];
 let virtualMovement = false;
 function recordVirtual(code, modality) {
   virtualHistory.unshift({
-    comando: virtualLabels[code],
+    comando: virtualLabels[code] ?? accessoryLabels[code],
     modalidad: modalityNames[modality] ?? '—',
     fecha_hora: readableDate(new Date().toISOString()),
     estado: 'Ejecutado en el gemelo',
@@ -43,6 +43,14 @@ let checkingAccess = false;
 let refreshing;
 let refreshQueued = false;
 let historicId = null;
+const confirmedExecutions = new Set();
+const physicalReplays = [];
+let replayTimer;
+const virtualAccessories = { luz: false, sonido: false };
+const accessoryLabels = Object.freeze({
+  'encender luz': 'Encender luz', 'apagar luz': 'Apagar luz',
+  'encender sonido': 'Encender música', 'apagar sonido': 'Apagar música',
+});
 let channel, commands = new Map(), activeOrder, stopOrder;
 let controlRetryTimer;
 let controlRetryAttempts = 0;
@@ -221,7 +229,50 @@ async function health() {
   }
 }
 
+function stopPhysicalReplay() {
+  clearTimeout(replayTimer);
+  replayTimer = undefined;
+  physicalReplays.length = 0;
+}
+
+function nextPhysicalReplay(generation) {
+  if (generation !== epoch || virtualMode || preview || !deviceReady || !physicalReplays.length) {
+    stopPhysicalReplay();
+    return;
+  }
+  twin.move(physicalReplays.shift(), physicalPulseMs);
+  replayTimer = setTimeout(() => nextPhysicalReplay(generation), physicalPulseMs);
+}
+
+function applyPhysicalAck(id, code, baseline = false) {
+  if (typeof id !== 'string' || !labels[code] || confirmedExecutions.has(id)) return;
+  confirmedExecutions.add(id);
+  if (confirmedExecutions.size > 40) confirmedExecutions.delete(confirmedExecutions.values().next().value);
+  if (baseline || virtualMode || preview) return;
+  if (code === 9) {
+    stopPhysicalReplay();
+    twin?.stop();
+    return;
+  }
+  if (!deviceReady) return;
+  const generation = epoch;
+  physicalReplays.push(displayedPhysicalCode(code));
+  if (replayTimer !== undefined) return;
+  if (twin) {
+    nextPhysicalReplay(generation);
+    return;
+  }
+  replayTimer = null;
+  void loadTwin().then(() => {
+    if (generation !== epoch || replayTimer !== null) return;
+    if (twin) nextPhysicalReplay(generation);
+    else stopPhysicalReplay();
+  });
+}
+
 function closeMonitoring() {
+  stopPhysicalReplay();
+  confirmedExecutions.clear();
   clearTimeout(reconnectTimer);
   clearInterval(monitorTimer);
   closeMonitor?.();
@@ -397,6 +448,18 @@ function monitor(generation) {
         applyDevicePresence(event.conectado_wss);
         refreshControls();
       }
+      if (Array.isArray(event.ejecuciones)) {
+        for (const entry of event.ejecuciones) {
+          if (entry?.estado === 'CONFIRMADO' && entry.confirmado === true) {
+            applyPhysicalAck(entry.id, entry.codigo, event.tipo === 'conexion');
+          }
+        }
+        const latest = event.ejecuciones.at(-1);
+        const command = labels[latest?.codigo] && physicalLabel(latest.codigo);
+        if (command && !virtualMode && !armed && !arming && !activeOrder && !stopOrder) {
+          update({ requested: command, result: readableCommand(latest.estado) });
+        }
+      }
       if (event.tipo === 'conexion' || event.tipo === 'historial_actualizado') void refreshMonitor(generation);
       if (event.tipo === 'latido') update({ wss: 'Conectado' });
     }, state => {
@@ -518,7 +581,7 @@ async function sendPhysical(code, socket, commandId, csrf, bankStopId, modality)
     if (id && result.id === id && result.estado === 'CONFIRMADO' && result.confirmado === true) {
       if (stillCurrent()) {
         if (code === 9) bank.confirm(id);
-        else if (!bankStopId && deviceReady && armed && operationSession.valid()) twin?.move(displayedPhysicalCode(code), physicalPulseMs);
+        else if (!bankStopId && deviceReady && armed && operationSession.valid()) applyPhysicalAck(id, code);
         void refreshMonitor();
       }
       return true;
@@ -569,6 +632,7 @@ function emergencyStop() {
 function dispatch(origin, key) {
   if (origin !== method || transition || switchingMethod || lockedSession || document.hidden ||
       navigation.current !== 'control') return false;
+  if (Object.hasOwn(accessoryLabels, key)) return playVirtualAccessory(origin, key);
   const code = commandFor(origin, key);
   if (!code) return false;
   if (virtualMode) return playVirtual(code, origin);
@@ -663,6 +727,7 @@ function createBridge(name) {
     dispatch: key => dispatch(name, key),
     isVirtual: () => virtualMode,
     hasCabinMapping,
+    accessoryState: () => virtualMode ? { ...virtualAccessories } : null,
     openDemos: () => navigation.go('demos'),
     canPropose(key) {
       if (method !== name || preview || transition ||
@@ -670,6 +735,7 @@ function createBridge(name) {
           document.hidden ||
           navigation.current !== 'control') return false;
 
+      if (Object.hasOwn(accessoryLabels, key)) return virtualMode;
       if (virtualMode) return Boolean(commandFor(name, key));
       const code = commandFor(name, key);
 
@@ -825,6 +891,7 @@ function applyDevicePresence(connected) {
   if (!deviceReady) {
     bank.reset();
     if (!virtualMode && !preview) {
+      stopPhysicalReplay();
       twin?.stop();
       mounted.get('voice')?.invalidate?.();
     }
@@ -976,6 +1043,9 @@ function setVirtualMode(enabled) {
   deactivateMethod();
   bank.reset();
   virtualMode = enabled;
+  stopPhysicalReplay();
+  virtualAccessories.luz = virtualAccessories.sonido = false;
+  syncVirtualAccessories();
   stopVirtual();
   twin?.resetPose();
   $('pose').textContent = virtualMode ? 'Demostración virtual · sin hardware' : 'Pose estimada';
@@ -1043,11 +1113,32 @@ function loadTwin() {
   twinLoading ??= import('./gemelo-digital/twin-motion.js').then(module => {
     twin = module.mountTwin($('scene'));
     $('fallback').hidden = true;
+    syncVirtualAccessories();
   }).catch(error => {
     console.warn(error.message);
     $('pose').textContent = 'Vista de referencia · WebGL no disponible';
   });
   return twinLoading;
+}
+
+function syncVirtualAccessories() {
+  twin?.setLights?.(virtualMode && virtualAccessories.luz);
+  $('twin-accessories').textContent = virtualMode ?
+    (virtualAccessories.luz ? 'Luz encendida' : 'Luz apagada') + ' · ' +
+    (virtualAccessories.sonido ? 'Música encendida' : 'Música apagada') :
+    'Luz y música físicas sin verificación';
+}
+
+function playVirtualAccessory(modality, key) {
+  if (!virtualMode || preview) return false;
+  const [action, accessory] = key.split(' ');
+  const enabled = action === 'encender';
+  if (virtualAccessories[accessory] === enabled) return true;
+  virtualAccessories[accessory] = enabled;
+  syncVirtualAccessories();
+  recordVirtual(key, modality);
+  update({});
+  return true;
 }
 
 function stopVirtual(modality, explicit = false) {
@@ -1084,6 +1175,7 @@ function cancelDemoPreview(message = 'Vista previa cancelada') {
   clearTimeout(preview.timer);
   preview = undefined;
   twin?.resetPose();
+  syncVirtualAccessories();
   $('pose').textContent = virtualMode ? 'Demostración virtual · sin hardware' : twin ? 'Pose estimada' : 'Vista de referencia';
   $('preview-status').textContent = message;
   $('cancel-preview').hidden = true;

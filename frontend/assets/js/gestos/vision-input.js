@@ -5,6 +5,22 @@ import { gestureNames } from './gesture-config.js';
 const commands = { ADELANTE: 1, 'ATRÁS': 2, ORUGAS_IZQUIERDA: 3, ORUGAS_DERECHA: 4 };
 const virtualCommands = { TORRETA_IZQUIERDA: 10, TORRETA_DERECHA: 11, EXCAVAR: 15, DESCARGAR: 16 };
 
+const accessoryGestures = [null, 'encender luz', 'apagar luz', 'encender sonido', 'apagar sonido'];
+
+function accessoryGesture(hands) {
+  if (hands.length !== 1) return null;
+  const points = hands[0].landmarks;
+  if (points?.length !== 21) return null;
+  const wrist = points[0];
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, (a.z ?? 0) - (b.z ?? 0));
+  const palm = distance(wrist, points[9]);
+  if (palm < 0.04 || distance(points[4], points[5]) >= palm * 0.7) return null;
+  const fingers = [5, 9, 13, 17].map(base =>
+    distance(wrist, points[base + 3]) - distance(wrist, points[base + 1]) > palm * 0.18);
+  const count = fingers.filter(Boolean).length;
+  return fingers.every((extended, index) => extended === (index < count)) ? accessoryGestures[count] : null;
+}
+
 function draw(canvas, video, hands, connections) {
   const { videoWidth: width, videoHeight: height } = video;
   if (!width || !height) return;
@@ -52,6 +68,7 @@ export async function startVision(video, canvas, { signal, options, onReset, onF
     await video.play();
     signal.throwIfAborted();
     let neutral, samples = [], candidate, candidateSince = 0, active, stopped = false;
+    let accessoryCandidate, accessorySince, accessoryLatched = false, neutralSince = null;
     tracker = await createHandTracker(video, {
       signal,
       onError(error) { close(); onError(error); },
@@ -75,6 +92,26 @@ export async function startVision(video, canvas, { signal, options, onReset, onF
           return;
         }
         stopped = false;
+        if (state.accessories && state.virtual) {
+          const key = accessoryGesture(hands);
+          const time = performance.now();
+          if (!key) {
+            neutralSince ??= time;
+            if (time - neutralSince >= 300) accessoryLatched = false;
+          } else neutralSince = null;
+          if (key !== accessoryCandidate) {
+            accessoryCandidate = key;
+            accessorySince = time;
+          }
+          if (key && !accessoryLatched && time - accessorySince >= 500) {
+            accessoryLatched = true;
+            onCommand(key);
+          }
+          onStatus(key ? key.replace('sonido', 'música') : 'Muestra una mano con el pulgar recogido.', false);
+          return;
+        }
+        accessoryCandidate = undefined;
+        accessoryLatched = false;
         if (!neutral) {
           const sample = calibrateNeutral(hands, settings);
           if (!sample) {

@@ -1,7 +1,7 @@
 import { commandKeys, labels, virtualCabinLabels } from '../control/command-catalog.js?v=diana-sensores-20261210';
 import { WakeVoice } from './wake-voice.js?v=diana-controles-20261210';
 import { AudioManager } from './audio-manager.js?v=diana-controles-20261210';
-import { interpretLocally } from './ai-client.js?v=diana-sensores-20261210';
+import { interpretLocally } from './ai-client.js?v=diana-monitor-20261210';
 import { voiceLimits } from './config.js';
 import { microphoneHelp, queryMicrophonePermission } from './microphone.js?v=diana-final-20261210';
 
@@ -39,7 +39,9 @@ export function mount(root, bridge) {
     $('transcript').textContent = text;
     $('proposal-tag').textContent = result ? 'Reconocida' : 'Revisar frase';
     $('proposal-display').textContent = result
-      ? (labels[result.code] ?? virtualCabinLabels[result.code] + (bridge.hasCabinMapping() ? '' : ' · solo virtual')) : 'Reformula la frase como una sola instrucción.';
+      ? (labels[result.code] ?? (virtualCabinLabels[result.code] ?
+          virtualCabinLabels[result.code] + (bridge.hasCabinMapping() ? '' : ' · solo virtual') :
+          result.key.replace('sonido', 'música') + ' · solo virtual')) : 'Reformula la frase como una sola instrucción.';
     if (!result || (!spoken && !bridge.isVirtual())) {
       $('control-message').textContent = result
         ? 'Diagnóstico por texto. No se enviará ninguna orden.'

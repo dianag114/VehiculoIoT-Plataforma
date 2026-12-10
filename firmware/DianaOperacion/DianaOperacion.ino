@@ -1,0 +1,804 @@
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <ESP8266WiFi.h>
+#include <WebSocketsClient.h>
+#include <WiFiManager.h>
+#include <time.h>
+
+#if __has_include("config_local.h")
+#include "config_local.h"
+#else
+#include "config_local.example.h"
+#endif
+
+constexpr char WS_HOST[] = "vehiculoo-iot.duckdns.org";
+constexpr uint16_t WS_PORT = 443;
+constexpr uint32_t VEHICLE_ID = 1;
+constexpr char WS_PATH[] = "/ws/dispositivo/1";
+
+constexpr uint8_t PIN_DS = D4;
+constexpr uint8_t PIN_STCP = D2;
+constexpr uint8_t PIN_SHCP = D1;
+constexpr uint32_t DS_MASK = 1UL << PIN_DS;
+constexpr uint32_t STCP_MASK = 1UL << PIN_STCP;
+constexpr uint32_t SHCP_MASK = 1UL << PIN_SHCP;
+
+constexpr uint32_t MAX_PULSE_MS = 200;
+constexpr uint32_t TIMER_TICKS_PER_MS = 5000;  // 80 MHz / TIM_DIV16.
+constexpr uint32_t WIFI_WAIT_MS = 15000;
+constexpr uint32_t WIFI_PORTAL_RETRY_MS = 60000;
+constexpr uint32_t NTP_RETRY_MS = 20000;
+constexpr time_t MIN_TLS_TIME = 1700000000;
+constexpr uint32_t HELLO_TIMEOUT_MS = 5000;
+constexpr uint32_t POLL_RESPONSE_TIMEOUT_MS = 2500;
+constexpr uint32_t ACK_RECEIPT_TIMEOUT_MS = 5000;
+constexpr uint32_t ORDER_ACCEPT_WINDOW_MS = 1200;
+constexpr uint32_t POLL_INTERVAL_MS = 500;
+constexpr uint32_t ARM_WINDOW_MS = 15000;
+constexpr uint32_t SESSION_WINDOW_MS = 15000;
+constexpr uint32_t METRICS_INTERVAL_MS = 10000;
+constexpr uint32_t HEARTBEAT_INTERVAL_MS = 4000;
+constexpr uint32_t PONG_TIMEOUT_MS = 3000;
+constexpr uint8_t MISSED_PONG_LIMIT = 2;
+constexpr size_t MAX_MESSAGE_SIZE = 768;
+constexpr size_t RECENT_ORDER_COUNT = 8;
+constexpr int STOP_CODE = 9;
+
+enum class Phase {
+  Offline,
+  AwaitHello,
+  Idle,
+  AwaitOrder,
+  OrderReady,
+  Pulsing,
+  AwaitReceipt,
+};
+
+struct Order {
+  bool operationMode = false;
+  char authorizationId[33] = {};
+  char id[37];
+  char nonce[33];
+  int code;
+  uint32_t duration;
+};
+
+struct PollMetrics {
+  uint32_t requests;
+  uint32_t responses;
+  uint32_t minMs;
+  uint32_t maxMs;
+  uint64_t totalMs;
+
+  void recordResponse(uint32_t elapsed) {
+    if (responses == 0 || elapsed < minMs) minMs = elapsed;
+    if (elapsed > maxMs) maxMs = elapsed;
+    ++responses;
+    totalMs += elapsed;
+  }
+};
+
+WebSocketsClient socketClient;
+WiFiManager networks;
+Phase phase = Phase::Offline;
+Order order{};
+char recentOrders[RECENT_ORDER_COUNT][sizeof(order.id)]{};
+size_t recentIndex = 0;
+bool configured = false;
+bool socketStarted = false;
+bool wifiOnline = false;
+bool wifiPortalRequested = false;
+bool ntpFallback = false;
+uint32_t wifiPortalAt = 0;
+uint32_t ntpRetryAt = 0;
+bool disconnectRequested = false;
+bool stopConfirmed = false;
+bool armed = false;
+bool sessionRequested = false;
+uint32_t sessionDeadline = 0;
+char operationId[33] = {};
+char pendingChallenge[33] = {};
+uint32_t challengeDeadline = 0;
+uint32_t operationDeadline = 0;
+bool sentRejection = false;
+volatile bool pulseEnded = false;
+uint32_t responseDeadline = 0;
+uint32_t pollSentAt = 0;
+uint32_t nextPoll = 0;
+uint32_t armDeadline = 0;
+uint32_t nextMetricsAt = 0;
+uint32_t pollTimeouts = 0;
+uint32_t helloTimeouts = 0;
+uint32_t receiptTimeouts = 0;
+uint32_t reconnects = 0;
+bool hasConnected = false;
+PollMetrics metrics{};
+
+bool deadlineReached(uint32_t now, uint32_t deadline) {
+  return static_cast<int32_t>(now - deadline) >= 0;
+}
+
+// Solo registros GPIO. El temporizador no depende del socket ni del bucle.
+void IRAM_ATTR timerStop() {
+  GPOC = STCP_MASK | DS_MASK | SHCP_MASK;
+  for (uint8_t bit = 0; bit < 8; ++bit) {
+    GPOS = SHCP_MASK;
+    GPOC = SHCP_MASK;
+  }
+  GPOS = STCP_MASK;
+  pulseEnded = true;
+}
+
+void writeOutputs(uint8_t mask) {
+  digitalWrite(PIN_STCP, LOW);
+  shiftOut(PIN_DS, PIN_SHCP, MSBFIRST, mask);
+  digitalWrite(PIN_STCP, HIGH);
+}
+
+void allOff() {
+  noInterrupts();
+  timer1_disable();
+  writeOutputs(0);
+  pulseEnded = false;
+  interrupts();
+}
+
+void revokeLocalSession() {
+  pendingChallenge[0] = '\0';
+  challengeDeadline = 0;
+  sessionRequested = false;
+  sessionDeadline = 0;
+  operationId[0] = '\0';
+  operationDeadline = 0;
+}
+
+void resetLink() {
+  revokeLocalSession();
+  allOff();
+  phase = Phase::Offline;
+  order = {};
+  armed = false;
+  stopConfirmed = false;
+  sentRejection = false;
+}
+
+void failLink(const char *motivo = "NO_IDENTIFICADO") {
+  resetLink();
+  disconnectRequested = true;
+  Serial.print(F("[ERROR WSS] "));
+  Serial.println(motivo);
+}
+
+bool responseExpired(uint32_t now) {
+  if (!deadlineReached(now, responseDeadline)) return false;
+  switch (phase) {
+    case Phase::AwaitHello: ++helloTimeouts; break;
+    case Phase::AwaitOrder: ++pollTimeouts; break;
+    case Phase::AwaitReceipt: ++receiptTimeouts; break;
+    default: return false;
+  }
+  Serial.print(F("Fase: "));
+  Serial.println(static_cast<int>(phase));
+  failLink("TIMEOUT_RESPUESTA");
+  return true;
+}
+
+void reportMetrics(uint32_t now) {
+  if (!deadlineReached(now, nextMetricsAt)) return;
+  nextMetricsAt = now + METRICS_INTERVAL_MS;
+  Serial.printf("[WSS 10s] siguiente_env=%u siguiente_rx=%u ",
+                static_cast<unsigned>(metrics.requests),
+                static_cast<unsigned>(metrics.responses));
+  if (metrics.responses) {
+    Serial.printf("rtt_ms min=%u max=%u prom=%u ",
+                  static_cast<unsigned>(metrics.minMs),
+                  static_cast<unsigned>(metrics.maxMs),
+                  static_cast<unsigned>(metrics.totalMs / metrics.responses));
+  } else {
+    Serial.print(F("rtt_ms sin_muestras "));
+  }
+  Serial.printf("timeouts_total hello=%u poll=%u ack=%u reconexiones_total=%u heap=%u ",
+                static_cast<unsigned>(helloTimeouts), static_cast<unsigned>(pollTimeouts),
+                static_cast<unsigned>(receiptTimeouts), static_cast<unsigned>(reconnects),
+                static_cast<unsigned>(ESP.getFreeHeap()));
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.printf("rssi_dbm=%ld\n", static_cast<long>(WiFi.RSSI()));
+  } else {
+    Serial.println(F("rssi_dbm=sin_wifi"));
+  }
+  metrics = {};
+}
+
+bool isHex(char c) {
+  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+         (c >= 'A' && c <= 'F');
+}
+
+bool validOrderId(JsonString value) {
+  if (value.isNull() || value.size() != sizeof(order.id) - 1) return false;
+  for (size_t i = 0; i < value.size(); ++i) {
+    const bool separator = i == 8 || i == 13 || i == 18 || i == 23;
+    if (separator ? value.c_str()[i] != '-' : !isHex(value.c_str()[i])) return false;
+  }
+  return true;
+}
+
+bool validNonce(JsonString value) {
+  if (value.isNull() || value.size() != sizeof(order.nonce) - 1) return false;
+  for (size_t i = 0; i < value.size(); ++i) {
+    if (!isHex(value.c_str()[i])) return false;
+  }
+  return true;
+}
+
+bool receiveChallenge(JsonObjectConst reply) {
+  const JsonString challenge =
+      reply["challenge"].as<JsonString>();
+
+  if (!stopConfirmed || armed ||
+      sessionRequested ||
+      !validNonce(challenge) ||
+      !reply["caducidad_ms"].is<uint32_t>()) {
+    return false;
+  }
+
+  const uint32_t duration =
+      reply["caducidad_ms"].as<uint32_t>();
+
+  if (duration == 0 || duration > 15000) {
+    return false;
+  }
+
+  memcpy(pendingChallenge, challenge.c_str(), 32);
+  pendingChallenge[32] = '\0';
+  challengeDeadline = millis() + duration;
+
+  return true;
+}
+
+bool receiveOperation(JsonObjectConst reply) {
+  const JsonString id = reply["operation_id"].as<JsonString>();
+
+  if (!sessionRequested ||
+      armed ||
+      deadlineReached(millis(), sessionDeadline) ||
+      !validNonce(id) ||
+      !reply["caducidad_ms"].is<uint32_t>()) {
+    revokeLocalSession();
+    return false;
+  }
+
+  const uint32_t duration =
+      reply["caducidad_ms"].as<uint32_t>();
+
+  if (duration == 0 || duration > 5000) {
+    revokeLocalSession();
+    return false;
+  }
+
+  if (operationId[0] != '\0') {
+    if (deadlineReached(millis(), operationDeadline) ||
+        strcmp(operationId, id.c_str()) != 0) {
+      revokeLocalSession();
+      return false;
+    }
+  }
+
+  if (operationId[0] == '\0') {
+    if (pendingChallenge[0] == '\0' ||
+        deadlineReached(millis(), challengeDeadline) ||
+        strcmp(pendingChallenge, id.c_str()) != 0) {
+      allOff();
+      revokeLocalSession();
+      return false;
+    }
+  }
+
+  memcpy(operationId, id.c_str(), 32);
+  operationId[32] = '\0';
+  operationDeadline = millis() + duration;
+
+  return true;
+}
+
+bool validateOperationOrder(JsonObjectConst reply) {
+  const char* mode = reply["modo"] | "";
+  const int code = reply["codigo"] | 0;
+
+  if (code == STOP_CODE) {
+    return true;
+  }
+
+  if (code < 1 || code > 8) {
+    return false;
+  }
+
+  if (strcmp(mode, "banco") == 0 ||
+      mode[0] == '\0') {
+    return true;
+  }
+
+  if (strcmp(mode, "operacion") != 0) {
+    return false;
+  }
+
+  const char* receivedId =
+      reply["operation_id"] | "";
+
+  if (!sessionRequested ||
+      operationId[0] == '\0' ||
+      strlen(receivedId) != 32 ||
+      deadlineReached(millis(), sessionDeadline) ||
+      deadlineReached(millis(), operationDeadline) ||
+      strcmp(operationId, receivedId) != 0) {
+    return false;
+  }
+
+  return true;
+}
+
+bool decodeOrder(JsonObjectConst reply) {
+  order.operationMode = false;
+  order.authorizationId[0] = '\0';
+  if (!validateOperationOrder(reply)) {
+    allOff();
+    revokeLocalSession();
+    return false;
+  }
+  const JsonString id = reply["id"].as<JsonString>();
+  const JsonString nonce = reply["nonce"].as<JsonString>();
+
+  const char* receivedMode = reply["modo"] | "";
+
+  if (strcmp(receivedMode, "operacion") == 0 &&
+      (reply["codigo"] | 0) != STOP_CODE) {
+    order.operationMode = true;
+
+    const char* authorization =
+        reply["operation_id"] | "";
+
+    if (strlen(authorization) != 32) {
+      return false;
+    }
+
+    memcpy(order.authorizationId, authorization, 32);
+    order.authorizationId[32] = '\0';
+  }
+  if (!validOrderId(id) || !validNonce(nonce) || !reply["codigo"].is<int>() ||
+      !reply["duracion_ms"].is<uint32_t>()) {
+    return false;
+  }
+
+  memcpy(order.id, id.c_str(), sizeof(order.id) - 1);
+  memcpy(order.nonce, nonce.c_str(), sizeof(order.nonce) - 1);
+  order.code = reply["codigo"].as<int>();
+  order.duration = reply["duracion_ms"].as<uint32_t>();
+  return true;
+}
+
+void onSocket(WStype_t type, uint8_t *payload, size_t length) {
+  if (disconnectRequested) return;
+  if (type == WStype_CONNECTED) {
+    resetLink();
+    if (hasConnected) ++reconnects;
+    hasConnected = true;
+    phase = Phase::AwaitHello;
+    responseDeadline = millis() + HELLO_TIMEOUT_MS;
+    return;
+  }
+  if (type == WStype_ERROR || type == WStype_DISCONNECTED) {
+    const bool hadLink = phase != Phase::Offline;
+    resetLink();
+    if (hadLink) Serial.println(F("WSS desconectado. Salidas apagadas."));
+    return;
+  }
+  if (type == WStype_PING || type == WStype_PONG) return;
+  const uint32_t receivedAt = millis();
+  if (responseExpired(receivedAt)) return;
+  if (type != WStype_TEXT || length == 0 || length > MAX_MESSAGE_SIZE) {
+    failLink("TRAMA_INVALIDA");
+    return;
+  }
+
+  JsonDocument document;
+  if (deserializeJson(document, payload, length, DeserializationOption::NestingLimit(3))) {
+    failLink("JSON_INVALIDO");
+    return;
+  }
+  const JsonObjectConst reply = document.as<JsonObjectConst>();
+  const JsonString kind = reply["tipo"].as<JsonString>();
+
+  if (phase == Phase::AwaitHello && kind == "conexion" &&
+      reply["id_vehiculo"].is<uint32_t>() && reply["id_vehiculo"].as<uint32_t>() == VEHICLE_ID) {
+    nextPoll = millis();
+    phase = Phase::Idle;
+    Serial.println(F("WSS autenticado. Esperando orden de parada."));
+  } else if (phase == Phase::AwaitOrder && kind == "operacion_desafio") {
+    metrics.recordResponse(receivedAt - pollSentAt);
+
+    if (receiveChallenge(reply)) {
+      Serial.println(F("Solicitud recibida. Escribe ARM SESSION."));
+    } else {
+      revokeLocalSession();
+      Serial.println(F("Solicitud de operacion rechazada."));
+    }
+
+    phase = Phase::Idle;
+
+  } else if (phase == Phase::AwaitOrder && kind == "operacion_autorizada") {
+    metrics.recordResponse(receivedAt - pollSentAt);
+
+    if (!receiveOperation(reply)) {
+      allOff();
+      revokeLocalSession();
+      Serial.println(F("Autorizacion de operacion rechazada."));
+    } else {
+      Serial.println(F("Identificador de operacion recibido."));
+    }
+
+    phase = Phase::Idle;
+
+  } else if (phase == Phase::AwaitOrder && kind == "operacion_revocada") {
+    metrics.recordResponse(receivedAt - pollSentAt);
+    allOff();
+    revokeLocalSession();
+    armed = false;
+    stopConfirmed = false;
+    phase = Phase::Idle;
+
+    Serial.println(F("Operacion revocada. Salidas apagadas."));
+
+  } else if (phase == Phase::AwaitOrder && kind == "sin_orden") {
+    metrics.recordResponse(receivedAt - pollSentAt);
+    phase = Phase::Idle;
+  } else if (phase == Phase::AwaitOrder && kind == "orden" && decodeOrder(reply)) {
+    metrics.recordResponse(receivedAt - pollSentAt);
+    phase = Phase::OrderReady;
+  } else if (phase == Phase::AwaitReceipt && kind == "ack_recibido" &&
+             validOrderId(reply["id"].as<JsonString>()) &&
+             reply["id"].as<JsonString>() == order.id) {
+    if (!sentRejection && order.code == STOP_CODE) {
+      stopConfirmed = true;
+      Serial.println(F("Parada confirmada. ARM ONE habilita un pulso local."));
+    } else if (sentRejection) {
+      Serial.println(F("Rechazo recibido por el servidor."));
+    } else {
+      Serial.println(F("ACK recibido por el servidor."));
+    }
+    order = {};
+    phase = Phase::Idle;
+  } else {
+    failLink();
+  }
+}
+
+bool sendMessage(JsonDocument &document, Phase nextPhase) {
+  char message[160];
+  const size_t length = measureJson(document);
+  if (length >= sizeof(message)) return false;
+  serializeJson(document, message, sizeof(message));
+  phase = nextPhase;
+  const uint32_t started = millis();
+  const bool poll = nextPhase == Phase::AwaitOrder;
+  responseDeadline = started + (poll ? POLL_RESPONSE_TIMEOUT_MS : ACK_RECEIPT_TIMEOUT_MS);
+  if (poll) pollSentAt = started;
+  if (!socketClient.sendTXT(message, length)) return false;
+  if (poll) ++metrics.requests;
+  return true;
+}
+
+void sendCompletion(bool rejected) {
+  allOff();
+  if (rejected && armed) {
+    armed = false;
+    stopConfirmed = false;
+  }
+  sentRejection = rejected;
+  JsonDocument message;
+  message["tipo"] = rejected ? "rechazo" : "ack";
+  message["id"] = order.id;
+  message["nonce"] = order.nonce;
+  message["codigo"] = order.code;
+  message["reposo"] = true;
+  if (!sendMessage(message, Phase::AwaitReceipt)) failLink("ERROR_ENVIO_CONFIRMACION");
+}
+
+bool hasValidOperationAuthorization() {
+  if (!order.operationMode ||
+      !sessionRequested ||
+      operationId[0] == '\0' ||
+      order.authorizationId[0] == '\0') {
+    return false;
+  }
+
+  const uint32_t now = millis();
+
+  return !deadlineReached(now, sessionDeadline) &&
+         !deadlineReached(now, operationDeadline) &&
+         strcmp(operationId, order.authorizationId) == 0;
+}
+
+void handleOrder() {
+  if (order.code != STOP_CODE &&
+      order.operationMode &&
+      !hasValidOperationAuthorization()) {
+    allOff();
+    revokeLocalSession();
+    sendCompletion(true);
+    return;
+  }
+  if (sessionRequested &&
+      (deadlineReached(millis(), sessionDeadline) ||
+       (operationId[0] != '\0' &&
+        deadlineReached(millis(), operationDeadline)))) {
+    allOff();
+    revokeLocalSession();
+
+    if (order.code != STOP_CODE) {
+      sendCompletion(true);
+      return;
+    }
+  }
+  if (order.code == STOP_CODE) {
+    revokeLocalSession();
+    allOff();
+    armed = false;
+    stopConfirmed = false;
+  }
+  for (const auto &recent : recentOrders) {
+    if (strcmp(recent, order.id) == 0) {
+      sendCompletion(true);
+      return;
+    }
+  }
+  memcpy(recentOrders[recentIndex], order.id, sizeof(order.id));
+  recentIndex = (recentIndex + 1) % RECENT_ORDER_COUNT;
+
+  if (order.code != STOP_CODE &&
+      millis() - pollSentAt >= ORDER_ACCEPT_WINDOW_MS) {
+    sendCompletion(true);
+    Serial.println(F("ORDEN_TARDIA_RECHAZADA"));
+    return;
+  }
+  if (order.code == STOP_CODE) {
+    sendCompletion(order.duration != 0);
+    return;
+  }
+
+  if (order.code < 1 || order.code > 8 || order.duration == 0 ||
+      order.duration > MAX_PULSE_MS ||
+      (order.operationMode
+        ? !hasValidOperationAuthorization()
+        : (!armed || deadlineReached(millis(), armDeadline)))) {
+    sendCompletion(true);
+    return;
+  }
+
+  armed = false;
+  stopConfirmed = false;
+  phase = Phase::Pulsing;
+  // Se arma antes de cambiar las salidas y fuera de la llamada de red.
+  noInterrupts();
+  pulseEnded = false;
+  timer1_enable(TIM_DIV16, TIM_EDGE, TIM_SINGLE);
+  timer1_write(order.duration * TIMER_TICKS_PER_MS);
+  writeOutputs(static_cast<uint8_t>(1U << (order.code - 1)));
+  interrupts();
+}
+
+void readConsole() {
+  static char line[24];
+  static size_t length = 0;
+  static bool overflow = false;
+  for (uint8_t count = 0; count < sizeof(line) && Serial.available(); ++count) {
+    const char c = static_cast<char>(Serial.read());
+    if (c == '\r') continue;
+    if (c != '\n') {
+      if (length + 1 < sizeof(line)) line[length++] = c;
+      else overflow = true;
+      continue;
+    }
+    line[length] = '\0';
+    if (!overflow && strcmp(line, "STOP") == 0) {
+      const bool wasPulsing = phase == Phase::Pulsing;
+      revokeLocalSession();
+      armed = false;
+      stopConfirmed = false;
+      allOff();
+      // Un cierre interrumpe el protocolo sin acreditar un pulso abortado.
+      if (wasPulsing || phase == Phase::AwaitReceipt) failLink();
+      Serial.println(F("Parada local. Salidas apagadas."));
+    } else if (!overflow && strcmp(line, "WIFI") == 0) {
+      if (configured && phase != Phase::Pulsing && phase != Phase::AwaitReceipt) {
+        resetLink();
+        if (socketStarted) disconnectRequested = true;
+        wifiPortalRequested = true;
+      }
+    } else if (!overflow && strcmp(line, "ARM SESSION") == 0) {
+      if (stopConfirmed && !armed &&
+          !sessionRequested &&
+          pendingChallenge[0] != '\0' &&
+          !deadlineReached(millis(), challengeDeadline) &&
+          operationId[0] == '\0' &&
+          (phase == Phase::Idle || phase == Phase::AwaitOrder)) {
+        sessionRequested = true;
+        sessionDeadline = millis() + SESSION_WINDOW_MS;
+        Serial.println(F("Solicitud local de sesion pendiente."));
+      } else {
+        Serial.println(F("Se requiere parada confirmada y reposo."));
+      }
+    } else if (!overflow && strcmp(line, "ARM ONE") == 0 && phase != Phase::Pulsing) {
+      revokeLocalSession();
+      if (stopConfirmed && (phase == Phase::Idle || phase == Phase::AwaitOrder)) {
+        armed = true;
+        armDeadline = millis() + ARM_WINDOW_MS;
+        Serial.println(F("Armado local durante 15 s para un solo pulso."));
+      } else {
+        Serial.println(F("Se requiere parada confirmada antes de armar."));
+      }
+    }
+    length = 0;
+    overflow = false;
+  }
+}
+
+bool validConfiguration() {
+  const size_t tokenLength = strlen(DEVICE_TOKEN);
+  const size_t portalLength = strlen(PORTAL_PASSWORD);
+  if (tokenLength < 32 || tokenLength > 128 || portalLength < 8 || portalLength > 63 ||
+      !strstr(CA_PEM, "-----BEGIN CERTIFICATE-----") ||
+      !strstr(CA_PEM, "-----END CERTIFICATE-----")) {
+    return false;
+  }
+  for (size_t i = 0; i < tokenLength; ++i) {
+    const auto c = static_cast<unsigned char>(DEVICE_TOKEN[i]);
+    if (c <= 32 || c >= 127) return false;
+  }
+  return true;
+}
+
+void startTimeSync(uint32_t now) {
+  if (ntpFallback) configTime(0, 0, "time.cloudflare.com", "time.nist.gov", "pool.ntp.org");
+  else configTime(0, 0, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
+  ntpFallback = !ntpFallback;
+  ntpRetryAt = now + NTP_RETRY_MS;
+}
+
+bool networkReady(uint32_t now) {
+  if (networks.getConfigPortalActive()) {
+    networks.process();
+    return false;
+  }
+  const bool connected = WiFi.status() == WL_CONNECTED;
+  if (!connected && wifiOnline) {
+    wifiOnline = false;
+    wifiPortalAt = now + WIFI_WAIT_MS;
+    if (socketStarted) socketClient.disconnect();
+    socketStarted = false;
+    resetLink();
+    Serial.println(F("Wi-Fi perdido. Recuperando la red guardada."));
+  }
+  if (wifiPortalRequested || (!connected && deadlineReached(now, wifiPortalAt))) {
+    wifiPortalRequested = false;
+    wifiOnline = false;
+    if (socketStarted) socketClient.disconnect();
+    socketStarted = false;
+    resetLink();
+    networks.startConfigPortal("Diana-WSS", PORTAL_PASSWORD);
+    wifiPortalAt = now + WIFI_PORTAL_RETRY_MS;
+    Serial.println(F("Portal Diana-WSS disponible."));
+    return false;
+  }
+  if (!connected) return false;
+  if (!wifiOnline) {
+    wifiOnline = true;
+    ntpFallback = false;
+    startTimeSync(now);
+    Serial.println(F("Wi-Fi listo. Esperando hora para validar TLS."));
+  }
+  if (time(nullptr) >= MIN_TLS_TIME) return true;
+  if (deadlineReached(now, ntpRetryAt)) {
+    startTimeSync(now);
+    Serial.println(F("Hora pendiente. Reintentando NTP; verifica Internet o usa un punto de acceso de 2.4 GHz."));
+  }
+  return false;
+}
+
+void setup() {
+  digitalWrite(PIN_DS, LOW);
+  digitalWrite(PIN_STCP, LOW);
+  digitalWrite(PIN_SHCP, LOW);
+  pinMode(PIN_DS, OUTPUT);
+  pinMode(PIN_STCP, OUTPUT);
+  pinMode(PIN_SHCP, OUTPUT);
+  writeOutputs(0);
+  timer1_attachInterrupt(timerStop);
+  Serial.begin(115200);
+  nextMetricsAt = millis() + METRICS_INTERVAL_MS;
+  Serial.printf("DianaWSS. Chip: %06x\n", ESP.getChipId());
+
+  if (!validConfiguration()) {
+    Serial.println(F("Configura token, clave del portal y CA en config_local.h. Salidas apagadas."));
+    return;
+  }
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  networks.setDebugOutput(false);
+  networks.setConfigPortalBlocking(false);
+  networks.setConfigPortalTimeout(180);
+  networks.setConnectTimeout(12);
+  configured = true;
+  wifiPortalAt = millis() + WIFI_WAIT_MS;
+  WiFi.begin();
+}
+
+void loop() {
+  readConsole();
+  if (phase == Phase::Pulsing) {
+    if (WiFi.status() != WL_CONNECTED) failLink("WIFI_PERDIDA_DURANTE_PULSO");
+    else if (pulseEnded) sendCompletion(false);
+    else yield();
+    return;
+  }
+  reportMetrics(millis());
+  if (disconnectRequested) {
+    disconnectRequested = false;
+    socketClient.disconnect();
+    Serial.println(F("WSS cerrado por seguridad. Salidas apagadas."));
+    return;
+  }
+  if (!configured || !networkReady(millis())) {
+    if (phase != Phase::Offline) failLink("WIFI_O_HORA_NO_DISPONIBLE");
+    delay(10);
+    return;
+  }
+  if (!socketStarted) {
+    char authorization[sizeof("Bearer ") + 128];
+    snprintf(authorization, sizeof(authorization), "Bearer %s", DEVICE_TOKEN);
+    socketClient.beginSslWithCA(WS_HOST, WS_PORT, WS_PATH, CA_PEM, "");
+    socketClient.setExtraHeaders("");
+    socketClient.setAuthorization(authorization);
+    socketClient.onEvent(onSocket);
+    socketClient.setReconnectInterval(2500);
+    socketClient.enableHeartbeat(HEARTBEAT_INTERVAL_MS, PONG_TIMEOUT_MS, MISSED_PONG_LIMIT);
+    socketStarted = true;
+  }
+
+  socketClient.loop();
+  if (disconnectRequested) return;
+  if (phase == Phase::OrderReady) {
+    handleOrder();
+    return;
+  }
+  const auto now = millis();
+  if (responseExpired(now)) return;
+  if (phase == Phase::Idle && deadlineReached(now, nextPoll)) {
+    nextPoll = now + POLL_INTERVAL_MS;
+    JsonDocument request;
+    request["tipo"] = "siguiente";
+    request["protocolo"] = 2;
+
+    if (sessionRequested &&
+        deadlineReached(millis(), sessionDeadline)) {
+      revokeLocalSession();
+    }
+
+    if (operationId[0] != '\0' &&
+        deadlineReached(millis(), operationDeadline)) {
+      revokeLocalSession();
+    }
+
+    request["sesion_local"] = sessionRequested;
+
+    if (sessionRequested &&
+        pendingChallenge[0] != '\0' &&
+        !deadlineReached(millis(), challengeDeadline)) {
+      request["challenge"] = pendingChallenge;
+    }
+
+    if (sessionRequested && operationId[0] != '\0') {
+      request["operation_id"] = operationId;
+    }
+    if (!sendMessage(request, Phase::AwaitOrder)) failLink("ERROR_ENVIO_SIGUIENTE");
+  }
+}

@@ -10,6 +10,10 @@ export const unsafeWords = /\b(?:no|ni|nunca|jamas|tampoco|quiza|quizas|tal vez|
 export const turnVerb = '(?:(?:gira(?:r|te)?|dobla(?:r)?|vira(?:r)?|ve|vete|muevete|mueve(?: la excavadora)?|desplazate|dirigete|haz un giro) )?';
 
 export const voicePatterns = Object.freeze({
+  'encender luz': /^(?:enciende|encender|prende|prender|activa|activar) (?:las? )?(?:luces?|luz|iluminacion)$/,
+  'apagar luz': /^(?:apaga|apagar|desactiva|desactivar|quita|quitar) (?:las? )?(?:luces?|luz|iluminacion)$/,
+  'encender sonido': /^(?:enciende|encender|prende|prender|activa|activar|pon|poner) (?:(?:el|la) )?(?:musica|sonido)$/,
+  'apagar sonido': /^(?:(?:apaga|apagar|desactiva|desactivar|quita|quitar|silencia) (?:(?:el|la) )?(?:musica|sonido)|silencia(?:r)? (?:la )?excavadora)$/,
   'girar cabina izquierda': /^(?:(?:gira(?:r)?|rota(?:r)?|vira(?:r)?|mueve|voltea) )?(?:la )?(?:cabina|torreta)(?: (?:a|hacia)(?: la)?| al lado)? izquierd[ao]$/,
   'girar cabina derecha': /^(?:(?:gira(?:r)?|rota(?:r)?|vira(?:r)?|mueve|voltea) )?(?:la )?(?:cabina|torreta)(?: (?:a|hacia)(?: la)?| al lado)? derech[ao]$/,
   avanzar: /^(?:avanza(?:r)?(?: hacia (?:adelante|delante))?|(?:hacia )?(?:adelante|delante|enfrente|derecho)|(?:mueve(?: la excavadora)?|lleva|ve|sigue|conduce|muevete|desplazate|continua) (?:hacia |para )?(?:adelante|delante|enfrente|derecho|el frente|al frente))$/,
