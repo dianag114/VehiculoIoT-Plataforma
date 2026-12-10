@@ -79,10 +79,12 @@
           <div class="operation-actions">
             <button id="arm" type="button" aria-describedby="operation-help notice" disabled>Encendido</button>
             <button class="stop" id="stop" type="button" disabled>DETENER</button>
+            <button class="stop" id="physical-stop" type="button" aria-describedby="physical-stop-result" hidden disabled>DETENER físico</button>
             <button id="virtual-mode" type="button" aria-pressed="false">Demostración virtual</button>
           </div>
           <p id="operation-help" class="muted">Encendido y Apagado habilitan y revocan la sesión de control.</p>
           <p id="notice" role="status"></p>
+          <p id="physical-stop-result" class="muted" role="status" hidden></p>
           <div id="control-stored-demos" class="operation-actions" hidden></div>
         </section>
         <p id="practice-error" class="panel" role="alert" hidden></p>
@@ -219,6 +221,6 @@
   </main>
   </div>
   <footer>Desarrollado por Diana Laura González Rivera · 2026.</footer>
-  <script type="module" src="./assets/js/app.js?v=diana-monitor-20261210"></script>
+  <script type="module" src="./assets/js/app.js?v=diana-parada-fisica-20261210"></script>
 </body>
 </html>

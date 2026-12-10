@@ -192,7 +192,11 @@ function refreshControls() {
     physicalNeedsStop || bank.inProgress();
   $('virtual-mode').setAttribute('aria-pressed', String(virtualMode));
   $('virtual-mode').textContent = virtualMode ? 'Salir de demostración virtual' : 'Demostración virtual';
-  $('stop').disabled = transition || (!(virtualMode || preview) && (!deviceReady || !stopAvailable() || Boolean(stopOrder)));
+  const stopPhysical = !transition && deviceReady && stopAvailable() && !stopOrder;
+  $('stop').disabled = transition || (!(virtualMode || preview) && !stopPhysical);
+  $('physical-stop').hidden = !((virtualMode || preview) && eligible() && releaseConfiguration?.parada_habilitada);
+  $('physical-stop').disabled = !stopPhysical;
+  $('physical-stop').title = deviceReady ? (stopAvailable() ? '' : 'Canal de control sin conexión') : 'ESP8266 desconectado';
   $('run-demo').disabled = !readyForDemo() || Boolean(demoRun);
   $('control-stored-demos').hidden = !armed || virtualMode;
   bank.sync();
@@ -830,6 +834,7 @@ async function selectUnit(unit) {
   $('twin-unit').textContent = unit?.nombre ?? 'Sin unidad seleccionada';
   $('updated').textContent = 'Sin consulta';
   $('reported').textContent = '—';
+  $('physical-stop-result').hidden = true;
   $('empty').textContent = 'Sin registros consultados';
   rows('history', [], []);
   twin?.resetPose();
@@ -1022,15 +1027,29 @@ $('arm').addEventListener('click', async () => {
     });
   });
 });
+async function stopDeviceFromPanel() {
+  if (transition || !deviceReady || !stopAvailable() || stopOrder) return;
+  const generation = epoch;
+  const status = $('physical-stop-result');
+  status.hidden = false;
+  status.textContent = 'Solicitando DETENER al ESP8266…';
+  if (virtualMode) stopVirtual();
+  const pending = requestStop(true, 'manual');
+  deactivateMethod();
+  disarm();
+  const confirmed = await pending;
+  if (generation !== epoch || lockedSession) return;
+  status.textContent = confirmed ? 'DETENER confirmado por ESP8266.' : 'DETENER sin confirmación del ESP8266.';
+}
+
+$('physical-stop').addEventListener('click', stopDeviceFromPanel);
 $('stop').addEventListener('click', () => {
   if (virtualMode || preview) {
     cancelDemoPreview('Simulación detenida');
     stopVirtual(method);
     return;
   }
-  void requestStop(true, method);
-  deactivateMethod();
-  disarm();
+  void stopDeviceFromPanel();
 });
 $('virtual-mode').addEventListener('click', () => {
   if ($('virtual-mode').disabled) return;
