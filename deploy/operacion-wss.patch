@@ -1,0 +1,514 @@
+--- a/app/routers/control_ws.py
++++ b/app/routers/control_ws.py
+@@ -5,7 +5,7 @@
+ import logging
+ import os
+ import secrets
+-from dataclasses import dataclass
++from dataclasses import dataclass, field
+ from datetime import timedelta
+ from time import monotonic
+ 
+@@ -49,6 +49,7 @@
+ BANK_STOP_TTL = timedelta(seconds=15)
+ ORDER_TTL = timedelta(seconds=3)
+ SLOW_POLL_SECONDS = 1.0
++OPERATION_LEASE_SECONDS = 5.0
+ control_links = {}
+ logger = logging.getLogger(__name__)
+ 
+@@ -56,6 +57,12 @@
+ @dataclass
+ class ControlLink:
+     stop_id: str | None = None
++    movement_id: str | None = None
++    operation_id: str | None = None
++    operation_until: float = 0.0
++    challenge: str | None = None
++    challenge_until: float = 0.0
++    device_connection_id: str | None = None
+ 
+ 
+ @dataclass
+@@ -67,6 +74,13 @@
+     present: bool = False
+     confirmed_stop_id: str | None = None
+     bank_panel: ControlLink | None = None
++    normal_panel: ControlLink | None = None
++    operation_capable: bool = False
++    connection_id: str = field(
++        default_factory=lambda: secrets.token_hex(16)
++    )
++    local_operation_id: str | None = None
++    local_operation_until: float = 0.0
+ 
+ 
+ def enabled():
+@@ -194,6 +208,47 @@
+                 {"id_comando": cmd.id_comando, "codigo": cmd.codigo, "nombre": CODES[cmd.codigo][0]}
+                 for cmd in rows if cmd.nombre in CODES[cmd.codigo]
+             ]}
++        if op in {
++            "operacion_solicitar",
++            "operacion_estado",
++            "operacion_renovar",
++            "operacion_revocar",
++        }:
++            csrf = message.get("csrf")
++
++            if not isinstance(csrf, str) or not hmac.compare_digest(
++                    csrf, session.csrf):
++                raise HTTPException(403, "CSRF invalido")
++
++            if panel is None or control_links.get(vehicle_id) is not panel:
++                raise HTTPException(403, "Canal de control inactivo")
++
++            if op == "operacion_revocar":
++                revoke_operation(panel)
++                panel.movement_id = None
++                return {"tipo": "operacion_revocada"}
++
++            if op == "operacion_solicitar":
++                return request_operation(vehicle_id, panel)
++
++            if op == "operacion_estado":
++                authorized = operation_authorized(vehicle_id, panel)
++                return {
++                    "tipo": "operacion_estado",
++                    "autorizada": authorized,
++                    "operation_id": panel.operation_id if authorized else None,
++                }
++
++            if op == "operacion_renovar":
++                token = renew_operation(
++                    vehicle_id, panel, message.get("operation_id")
++                )
++                return {
++                    "tipo": "operacion_renovada",
++                    "operation_id": token,
++                    "caducidad_ms": 5000,
++                }
++
+         if op in {"orden", "detener", "banco_pulso"}:
+             csrf = message.get("csrf")
+             if not isinstance(csrf, str) or not hmac.compare_digest(csrf, session.csrf):
+@@ -218,6 +273,13 @@
+                 body = orders.Order(id_comando=candidates[0].id_comando, clave=BANK_PREFIX + stop_id)
+                 result = orders.accept_order(vehicle_id, body, person, db, validate_command=bank_command)
+                 return view(result)
++            if op == "orden":
++                operation_id = message.get("operation_id")
++                if (not operation_authorized(vehicle_id, panel)
++                        or not isinstance(operation_id, str)
++                        or not hmac.compare_digest(panel.operation_id, operation_id)):
++                    raise HTTPException(403, "Sesion de operacion no autorizada o vencida")
++
+             command_id = message.get("id_comando")
+             if op == "detener":
+                 stops = db.scalars(select(Command.id_comando).where(
+@@ -243,8 +305,13 @@
+                 vehicle_id, body.model_copy(update={"clave": key}), person, db,
+                 validate_command=physical_command, equivalent_keys=tuple(k for k in variants if k != key),
+             )
+-            if op == "detener" and panel is not None:
+-                panel.stop_id = result["id"]
++            if panel is not None:
++                if op == "detener":
++                    revoke_operation(panel)
++                    panel.stop_id = result["id"]
++                    panel.movement_id = None
++                elif result["estado"] in orders.PENDING:
++                    panel.movement_id = result["id"]
+             return view(result)
+         if op == "estado":
+             key = message.get("id")
+@@ -265,9 +332,53 @@
+     with Session() as db:
+         polling = message is not None and message.get("tipo") == "siguiente"
+         if polling:
+-            # Una lectura consistente y sin bloqueo para el caso habitual sin órdenes.
++            has_pending = poll_has_pending(db, vehicle_id, token)
++            protocol = message.get("protocolo")
++            link.operation_capable = (
++                type(protocol) is int and protocol == 2
++            )
++
++            if not link.operation_capable:
++                revoke_device_operation(vehicle_id, link)
++            else:
++                confirm_device_operation(vehicle_id, link, message)
++
+             # Si se crea una orden en paralelo, la encontrará el siguiente sondeo.
+-            if not poll_has_pending(db, vehicle_id, token):
++            if not has_pending:
++                if (
++                    link.registered
++                    and link.operation_capable
++                ):
++                    offer = prepare_operation_offer(
++                        vehicle_id, link, message
++                    )
++
++                    if offer is not None:
++                        return offer
++
++                    panel = control_links.get(vehicle_id)
++
++                    if operation_authorized(vehicle_id, panel):
++                        remaining_ms = int(
++                            min(
++                                panel.operation_until,
++                                link.local_operation_until
++                            ) * 1000 - monotonic() * 1000
++                        )
++
++                        if remaining_ms > 0:
++                            return {
++                                "tipo": "operacion_autorizada",
++                                "operation_id": panel.operation_id,
++                                "caducidad_ms": min(5000, remaining_ms),
++                            }
++
++                    if message.get("operation_id"):
++                        revoke_device_operation(vehicle_id, link)
++                        return {
++                            "tipo": "operacion_revocada"
++                        }
++
+                 return {"tipo": "sin_orden"}
+         else:
+             authenticate_device(db, vehicle_id, token)
+@@ -306,6 +417,11 @@
+                     cmd = bank_command(db, vehicle_id, row.command_id)
+                 else:
+                     cmd = physical_command(db, vehicle_id, row.command_id)
++                    if cmd.codigo != 9:
++                        normal_panel = control_links.get(vehicle_id)
++                        if (not operation_authorized(vehicle_id, normal_panel) or
++                                normal_panel.movement_id != row.id):
++                            raise HTTPException(409, "Canal de movimiento inactivo")
+             except HTTPException:
+                 row.estado = "CANCELADO_PERMISO"
+                 row.actualizado = now()
+@@ -321,8 +437,28 @@
+             db.commit()
+             link.order_id, link.nonce = order_id, nonce
+             link.bank_panel = panel
+-            return {"tipo": "orden", "id": order_id, "nonce": nonce, "codigo": code,
+-                    "duracion_ms": 0 if code == 9 else 200}
++            link.normal_panel = (
++                normal_panel if not bank and code != 9 else None
++            )
++            response = {
++                "tipo": "orden",
++                "id": order_id,
++                "nonce": nonce,
++                "codigo": code,
++                "duracion_ms": 0 if code == 9 else 200,
++            }
++
++            if code == 9:
++                response["modo"] = "parada"
++
++            elif bank:
++                response["modo"] = "banco"
++
++            else:
++                response["modo"] = "operacion"
++                response["operation_id"] = normal_panel.operation_id
++
++            return response
+ 
+         nonce = message.get("nonce")
+         if (message.get("tipo") not in {"ack", "rechazo"} or not link.order_id or message.get("id") != link.order_id
+@@ -368,6 +504,233 @@
+             db.commit()
+ 
+ 
++def operation_authorized(vehicle_id, panel):
++    link = devices.get(vehicle_id)
++    timestamp = monotonic()
++
++    return (
++        physical_release_validated()
++        and panel is not None
++        and control_links.get(vehicle_id) is panel
++        and panel.operation_id is not None
++        and timestamp < panel.operation_until
++        and device_is_online(vehicle_id)
++        and link is not None
++        and link.operation_capable
++        and panel.device_connection_id == link.connection_id
++        and link.local_operation_id == panel.operation_id
++        and timestamp < link.local_operation_until
++    )
++
++
++def request_operation(vehicle_id, panel):
++    link = devices.get(vehicle_id)
++
++    if (
++        not physical_release_validated()
++        or panel is None
++        or control_links.get(vehicle_id) is not panel
++        or not device_is_online(vehicle_id)
++        or link is None
++        or not link.operation_capable
++        or not panel.stop_id
++        or panel.stop_id != link.confirmed_stop_id
++        or panel.movement_id is not None
++    ):
++        raise HTTPException(403, "Solicitud de operacion no autorizada")
++
++    revoke_operation(panel)
++
++    panel.device_connection_id = link.connection_id
++    panel.challenge = secrets.token_hex(16)
++    panel.challenge_until = monotonic() + 15.0
++
++    return {
++        "tipo": "operacion_pendiente",
++        "challenge": panel.challenge,
++        "caducidad_ms": 15000
++    }
++
++
++def grant_operation(vehicle_id, panel, local_verified=False):
++    if (
++        not physical_release_validated()
++        or panel is None
++        or control_links.get(vehicle_id) is not panel
++        or not device_is_online(vehicle_id)
++        or local_verified is not True
++    ):
++        raise HTTPException(403, "Operacion no autorizada")
++
++    panel.operation_id = secrets.token_hex(16)
++    panel.operation_until = monotonic() + OPERATION_LEASE_SECONDS
++
++    return panel.operation_id
++
++
++def renew_operation(vehicle_id, panel, operation_id):
++    if (
++        not operation_authorized(vehicle_id, panel)
++        or not isinstance(operation_id, str)
++        or not hmac.compare_digest(panel.operation_id, operation_id)
++    ):
++        raise HTTPException(403, "Autorizacion invalida o vencida")
++
++    panel.operation_until = monotonic() + OPERATION_LEASE_SECONDS
++
++    return panel.operation_id
++
++
++def revoke_operation(panel):
++    if panel is not None:
++        panel.operation_id = None
++        panel.operation_until = 0.0
++        panel.challenge = None
++        panel.challenge_until = 0.0
++        panel.device_connection_id = None
++
++
++def confirm_device_operation(vehicle_id, link, message):
++    panel = control_links.get(vehicle_id)
++    timestamp = monotonic()
++
++    if panel is None:
++        revoke_device_operation(vehicle_id, link)
++        return False
++
++    if panel.device_connection_id != link.connection_id:
++        return False
++
++    if message.get("sesion_local") is not True:
++        if panel.operation_id is not None:
++            revoke_device_operation(vehicle_id, link)
++        return False
++
++    operation_id = message.get("operation_id")
++
++    if (
++        not physical_release_validated()
++        or not link.registered
++        or devices.get(vehicle_id) is not link
++        or not device_is_online(vehicle_id)
++    ):
++        revoke_device_operation(vehicle_id, link)
++        return False
++
++    if not isinstance(operation_id, str):
++        return False
++
++    if panel.operation_id is None:
++        if (
++            not panel.challenge
++            or timestamp >= panel.challenge_until
++            or not hmac.compare_digest(panel.challenge, operation_id)
++            or not isinstance(message.get("challenge"), str)
++            or not hmac.compare_digest(
++                panel.challenge, message["challenge"]
++            )
++            or not panel.stop_id
++            or panel.stop_id != link.confirmed_stop_id
++        ):
++            revoke_device_operation(vehicle_id, link)
++            return False
++
++        panel.operation_id = operation_id
++        panel.operation_until = timestamp + OPERATION_LEASE_SECONDS
++        panel.challenge = None
++        panel.challenge_until = 0.0
++
++    else:
++        if (
++            timestamp >= panel.operation_until
++            or timestamp >= link.local_operation_until
++            or not hmac.compare_digest(panel.operation_id, operation_id)
++        ):
++            revoke_device_operation(vehicle_id, link)
++            return False
++
++    link.local_operation_id = operation_id
++    link.local_operation_until = timestamp + OPERATION_LEASE_SECONDS
++
++    return True
++
++
++def prepare_operation_offer(vehicle_id, link, message):
++    panel = control_links.get(vehicle_id)
++    timestamp = monotonic()
++
++    if (
++        not physical_release_validated()
++        or panel is None
++        or devices.get(vehicle_id) is not link
++        or not link.operation_capable
++        or not device_is_online(vehicle_id)
++        or panel.device_connection_id != link.connection_id
++        or not panel.challenge
++        or timestamp >= panel.challenge_until
++        or not panel.stop_id
++        or panel.stop_id != link.confirmed_stop_id
++    ):
++        return None
++
++    remaining_ms = int(
++        (panel.challenge_until - timestamp) * 1000
++    )
++
++    if remaining_ms <= 0:
++        return None
++
++    if message.get("sesion_local") is not True:
++        return {
++            "tipo": "operacion_desafio",
++            "challenge": panel.challenge,
++            "caducidad_ms": min(15000, remaining_ms),
++        }
++
++    consent = message.get("challenge")
++
++    if (
++        not isinstance(consent, str)
++        or not hmac.compare_digest(panel.challenge, consent)
++    ):
++        revoke_device_operation(vehicle_id, link)
++        return {"tipo": "operacion_revocada"}
++
++    return {
++        "tipo": "operacion_autorizada",
++        "operation_id": panel.challenge,
++        "caducidad_ms": min(5000, remaining_ms),
++    }
++
++
++def revoke_device_operation(vehicle_id, link):
++    link.local_operation_id = None
++    link.local_operation_until = 0.0
++
++    panel = control_links.get(vehicle_id)
++
++    if (panel is not None and
++            panel.device_connection_id == link.connection_id):
++        revoke_operation(panel)
++
++
++def cancel_normal_order(vehicle_id, order_id):
++    if not order_id:
++        return
++
++    with Session() as db:
++        orders.lock_unit(db, vehicle_id)
++        row = db.get(Execution, order_id, with_for_update=True)
++
++        if (row and row.vehicle_id == vehicle_id
++                and row.estado in orders.PENDING
++                and row.idempotency.startswith(PREFIX)
++                and not row.idempotency.startswith(BANK_PREFIX)):
++            row.estado = "CANCELADO_PERMISO"
++            row.actualizado = now()
++            db.commit()
++
++
+ async def receive(websocket, timeout):
+     frame = await asyncio.wait_for(websocket.receive(), timeout)
+     if frame["type"] == "websocket.disconnect":
+@@ -393,6 +756,7 @@
+             pass
+     link.present = False
+     link.confirmed_stop_id = None
++    revoke_device_operation(vehicle_id, link)
+     await run_in_threadpool(record_presence, vehicle_id, False)
+     return await receive(websocket, link.last_seen + DEVICE_IDLE_SECONDS - monotonic())
+ 
+@@ -432,8 +796,20 @@
+     except (WebSocketDisconnect, OSError):
+         pass
+     finally:
+-        if claimed:
++        if claimed and control_links.get(vehicle_id) is panel:
++            revoke_operation(panel)
+             control_links.pop(vehicle_id, None)
++            try:
++                await run_in_threadpool(
++                    cancel_normal_order,
++                    vehicle_id,
++                    panel.movement_id
++                )
++            except (HTTPException, SQLAlchemyError):
++                logger.warning(
++                    "Error cancelando orden del canal cerrado: %d",
++                    vehicle_id
++                )
+ 
+ 
+ @router.websocket("/ws/dispositivo/{vehicle_id}")
+@@ -464,6 +840,18 @@
+                         or panel.stop_id != link.confirmed_stop_id or not device_is_online(vehicle_id)):
+                     await run_in_threadpool(cancel_unsent_bank_order, vehicle_id, result["id"])
+                     result = {"tipo": "sin_orden"}
++            if result["tipo"] == "orden" and link.normal_panel is not None:
++                panel = link.normal_panel
++
++                if (not operation_authorized(vehicle_id, panel)
++                        or panel.movement_id != result["id"]):
++                    await run_in_threadpool(
++                        cancel_normal_order,
++                        vehicle_id,
++                        result["id"]
++                    )
++                    result = {"tipo": "sin_orden"}
++
+             await websocket.send_json(result)
+             sent = monotonic()
+             if message.get("tipo") == "siguiente" and sent - started >= SLOW_POLL_SECONDS:
+@@ -479,6 +867,7 @@
+         pass
+     finally:
+         link.present = False
++        revoke_device_operation(vehicle_id, link)
+         try:
+             if link.registered:
+                 await run_in_threadpool(record_presence, vehicle_id, False)
