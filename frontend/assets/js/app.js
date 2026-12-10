@@ -7,7 +7,7 @@ import { hasVerifiedSafetyContract } from './core/physical-release.js?v=diana-st
 import { monitorChannel, controlChannel } from './core/ws-client.js?v=diana-validacion-fisica-20261210';
 import { mountBank } from './core/bank.js?v=diana-final-20261210';
 import { commandKeys, labels } from './control/command-catalog.js';
-import { mountPractice } from './control/modalities.js?v=diana-controles-20261210';
+import { mountPractice } from './control/modalities.js?v=diana-controles-estable-20261210';
 import { mountResources } from './administracion/resources.js?v=diana-controles-20261210';
 import { mountLogin } from './auth/login.js';
 import { mountNavigation } from './core/router.js?v=diana-controles-20261210';
@@ -421,7 +421,7 @@ async function connectControl() {
           bank.reset();
           clearTimeout(physicalDeadline);
           disarm();
-          deactivateMethod();
+          if (!virtualMode && !preview) deactivateMethod();
           retry();
         } else if (armed) {
           void emergencyStop();

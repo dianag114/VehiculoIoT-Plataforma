@@ -27,6 +27,7 @@ export async function mountPractice(method, host, bridge) {
   if (!response.ok) throw new Error('No se pudo cargar la vista de ' + name);
   const template = document.createElement('template');
   template.innerHTML = await response.text();
+  const module = method === 'manual' ? null : await loaders[method]();
   const root = host.attachShadow({ mode: 'open' });
   for (const path of ['vendor/bootstrap.min.css', 'css/' + name + '.css' + release, 'css/practicas.css']) {
     const link = document.createElement('link');
@@ -35,9 +36,8 @@ export async function mountPractice(method, host, bridge) {
     root.append(link);
   }
   root.append(template.content);
-  if (method !== 'manual') {
-    const { mount } = await loaders[method]();
-    const panel = mount(root, bridge);
+  if (module) {
+    const panel = module.mount(root, bridge);
     icons(root);
     return panel;
   }
