@@ -29,6 +29,26 @@ export function controlChannel(id, onStatus = ()=>{}) {
   }
   return {catalog:()=>request({tipo:'catalogo'}),status:id=>request({tipo:'estado',id}),
     order:(command,csrf,key=crypto.randomUUID())=>request({tipo:'orden',id_comando:command,csrf,clave:key}),
+    stop:(csrf,key=crypto.randomUUID())=>request({tipo:'detener',csrf,clave:key}),
+    bankPulse:(code,stop,csrf)=>request({tipo:'banco_pulso',codigo:code,
+      parada_id:stop,armado_local:true,csrf}),
+    requestOperation:csrf=>request({
+      tipo:'operacion_solicitar',csrf
+    }),
+
+    operationStatus:csrf=>request({
+      tipo:'operacion_estado',csrf
+    }),
+
+    renewOperation:(operationId,csrf)=>request({
+      tipo:'operacion_renovar',
+      operation_id:operationId,csrf
+    }),
+
+    revokeOperation:csrf=>request({
+      tipo:'operacion_revocar',csrf
+    }),
+
     close:()=>{closed=true;clearTimeout(openingTimeout);fail();socket.close();},isReady:()=>ready};
 }
 

@@ -16,8 +16,10 @@
           <div class="stick-space">
             <div id="joystick" class="joystick" role="group" tabindex="0" aria-labelledby="joystick-title" aria-describedby="joystick-help" aria-disabled="false">
               <span class="stick-cross" aria-hidden="true"></span>
-              <i data-lucide="chevron-up"></i><i data-lucide="chevron-right"></i>
-              <i data-lucide="chevron-down"></i><i data-lucide="chevron-left"></i>
+              <span class="stick-arrow up" aria-hidden="true">↑</span>
+              <span class="stick-arrow right" aria-hidden="true">→</span>
+              <span class="stick-arrow down" aria-hidden="true">↓</span>
+              <span class="stick-arrow left" aria-hidden="true">←</span>
               <span id="knob" class="knob" aria-hidden="true"></span>
             </div>
           </div>
@@ -26,7 +28,8 @@
         </article>
         <article class="panel actions-panel" aria-labelledby="buttons-title">
           <div class="panel-head"><h3 id="buttons-title">Botones de movimiento</h3></div>
-          <div id="motion-buttons" class="button-grid"><button type="button" class="control-button" data-command="forward"><i data-lucide="arrow-up"></i><span>Avanzar</span></button><button type="button" class="control-button" data-command="reverse"><i data-lucide="arrow-down"></i><span>Retroceder</span></button><button type="button" class="control-button" data-command="tracksLeft"><i data-lucide="arrow-left"></i><span>Orugas a la izquierda</span></button><button type="button" class="control-button" data-command="tracksRight"><i data-lucide="arrow-right"></i><span>Orugas a la derecha</span></button></div>
+          <div id="motion-buttons" class="button-grid"></div>
+          <p id="movement-status" class="muted" role="status"></p>
 
 
 
@@ -34,16 +37,6 @@
 
       </div>
     </section>
-<section class="panel control-accessories" aria-labelledby="accessories-title">
-  <div class="panel-head"><h3 id="accessories-title">Funciones del mando</h3></div>
-  <div class="button-grid">
-    <button type="button" class="button soft" disabled><i data-lucide="power"></i> Encendido</button>
-    <button type="button" class="button soft" disabled><i data-lucide="gauge"></i> Velocidad</button>
-    <button type="button" class="button soft" disabled><i data-lucide="lightbulb"></i> Luces</button>
-    <button type="button" class="button soft" disabled><i data-lucide="music"></i> Música</button>
-  </div>
-  <p class="muted">Disponibilidad pendiente de comprobar en el firmware.</p>
-</section>
 <section class="panel" aria-labelledby="control-demo-title">
   <div class="panel-head"><h3 id="control-demo-title">Secuencias DEMO</h3><i data-lucide="list-music"></i></div>
   <button type="button" class="button soft" id="open-demos"><i data-lucide="play"></i> Elegir demostración</button>

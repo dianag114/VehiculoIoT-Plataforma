@@ -66,7 +66,7 @@ export async function startVision(video, canvas, { signal, options, onReset, onF
         }
         const result = interpret(hands, { ...settings, neutral, previous: candidate, active });
         if (result.kind === 'stop') {
-          if (!stopped) onCommand(null);
+          if (!stopped) onCommand(9);
           active = candidate = undefined;
           stopped = true;
           samples = [];

@@ -1,4 +1,4 @@
-import { startVision } from './vision-input.js';
+import { startVision } from './vision-input.js?v=diana-final-20261210';
 import { sensitivity } from './gesture-config.js';
 
 export function mount(root, bridge) {

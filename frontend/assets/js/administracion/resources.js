@@ -34,7 +34,7 @@ function descriptionFields(values) {
   return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim() || null]));
 }
 
-export function mountResources({ selected, user, refresh, onDenied }) {
+export function mountResources({ selected, user, refresh, onDenied, preview }) {
   const demoHost = $('user-demos');
   let loaded = 0;
   const readDemo = (demo, unit) => Promise.all([
@@ -95,6 +95,21 @@ export function mountResources({ selected, user, refresh, onDenied }) {
       const metadata = document.createElement('p');
       metadata.className = 'muted';
       metadata.textContent = ordered.length + ' movimientos · ' + total + ' ms en total';
+      const orders = new Set();
+      const steps = ordered.map(movement => {
+        const matches = commands.filter(entry => Number(entry.id_comando) === Number(movement.id_comando));
+        const code = Number(matches[0]?.codigo);
+        const duration = Number(movement.duracion_ms);
+        const pause = Number(movement.pausa_ms ?? 0);
+        const order = Number(movement.orden);
+        if (matches.length !== 1 || Number(matches[0].activo) !== 1 ||
+            !Number.isInteger(code) || code < 1 || code > 9 ||
+            !Number.isInteger(order) || order < 1 || orders.has(order) ||
+            !Number.isInteger(duration) || duration < 0 || duration > 30000 ||
+            !Number.isInteger(pause) || pause < 0 || pause > 30000) return null;
+        orders.add(order);
+        return { code, duration, pause };
+      });
       function commandSelect(value) {
         const select = document.createElement('select');
         select.name = 'id_comando';
@@ -128,7 +143,7 @@ export function mountResources({ selected, user, refresh, onDenied }) {
         const command = commands.find(entry => Number(entry.id_comando) === Number(movement.id_comando));
         const rowTitle = document.createElement('strong');
         rowTitle.textContent = (movement.comando ?? command?.nombre ?? 'Comando ' + movement.id_comando) +
-          ' · ' + movement.duracion_ms + ' ms';
+          ' · ' + movement.duracion_ms + ' ms · Pausa ' + (movement.pausa_ms ?? 0) + ' ms';
         item.append(rowTitle, createForm(movementFields(movement), values => action($('demo-result'), () =>
           write(pathFor('movimientos-demo', movement.id_demo_movimiento), 'PUT', numericFields(values)), reload)));
         item.append(button('Quitar', () => {
@@ -143,7 +158,16 @@ export function mountResources({ selected, user, refresh, onDenied }) {
         values => action($('demo-result'), () =>
           write(demoPath + '/movimientos', 'POST', numericFields(values)), reload));
       form.querySelector('[type=submit]').textContent = 'Añadir movimiento';
-      host.replaceChildren(metadata, list, form);
+      const controls = [];
+      if (knownActive(demo) && steps.length && steps.every(Boolean)) {
+        controls.push(button('Previsualizar en el gemelo', () => {
+          if (generation !== loaded || selected() !== unit) return;
+          if (!preview(demo.nombre, steps)) {
+            $('demo-result').textContent = 'Apaga el control y espera a que termine cualquier orden.';
+          }
+        }));
+      }
+      host.replaceChildren(metadata, ...controls, list, form);
     } catch (error) {
       if (generation === loaded) host.textContent = error.message;
       onDenied(error, unit);
@@ -176,14 +200,9 @@ export function mountResources({ selected, user, refresh, onDenied }) {
         const status = knownActive(demo);
         description.textContent = [demo.descripcion, unit.nombre, status === undefined ? null :
           status ? 'Activa' : 'Inactiva'].filter(Boolean).join(' · ');
-        const play = document.createElement('button');
-        play.type = 'button';
-        play.textContent = 'Ejecutar DEMO';
-        play.disabled = true;
-        play.title = 'Requiere la coordinación física de DEMOS en FastAPI.';
         const details = document.createElement('details');
         const summary = document.createElement('summary');
-        summary.textContent = 'Editar demostración y movimientos';
+        summary.textContent = 'Consultar secuencia y editar';
         const movements = document.createElement('div');
         details.append(summary, createForm([
           labelInput('Nombre', 'nombre', demo.nombre),
@@ -200,7 +219,7 @@ export function mountResources({ selected, user, refresh, onDenied }) {
         details.addEventListener('toggle', () => {
           if (details.open && !movements.childNodes.length) void showMovements(movements, demo, unit, generation);
         });
-        article.append(title, description, play, details);
+        article.append(title, description, details);
         demoHost.append(article);
       }
     } catch (error) {

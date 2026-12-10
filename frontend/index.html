@@ -74,14 +74,29 @@
     </div>
     <div class="workgrid">
       <section id="control" aria-label="Métodos de control">
-        <section id="context" class="panel context" aria-label="Operación">
+        <section id="context" class="panel context" aria-labelledby="operation-title">
+          <h1 id="operation-title">Control</h1>
           <div class="operation-actions">
-            <button id="arm" type="button" disabled>Habilitar órdenes reales</button>
+            <button id="arm" type="button" aria-describedby="operation-help notice" disabled>Encendido</button>
             <button class="stop" id="stop" type="button" disabled>DETENER</button>
           </div>
+          <p id="operation-help" class="muted">Encendido y Apagado habilitan y revocan la sesión de control.</p>
           <p id="notice" role="status"></p>
         </section>
         <p id="practice-error" class="panel" role="alert" hidden></p>
+        <details id="bench" class="panel" hidden>
+          <summary>Banco de pruebas · un pulso de hasta 200 ms</summary>
+          <p id="bench-status" role="status">Pulsa DETENER y espera la confirmación.</p>
+          <label for="bench-code">Salida para comprobar</label>
+          <select id="bench-code">
+            <option value="1">Q0 · Avanzar</option><option value="2">Q1 · Retroceder</option>
+            <option value="3">Q2 · Girar izquierda</option><option value="4">Q3 · Girar derecha</option>
+            <option value="5">Q4 · Subir brazo</option><option value="6">Q5 · Bajar brazo</option>
+            <option value="7">Q6 · Abrir pala</option><option value="8">Q7 · Cerrar pala</option>
+          </select>
+          <p><label><input id="bench-ready" type="checkbox"> Motores sin alimentación y ARM ONE ejecutado localmente</label></p>
+          <button id="bench-pulse" type="button" disabled>Enviar un pulso de banco</button>
+        </details>
         <div id="panel-manual" class="practice"></div>
         <div id="panel-vision" class="practice" hidden></div>
         <div id="panel-sensor" class="practice" hidden></div>
@@ -99,7 +114,9 @@
           <span>Control <strong id="mode-label">Bloqueado</strong></span>
           <span>Comando <strong id="reported">—</strong></span>
           <button id="reset-pose" type="button">Restablecer vista</button>
+          <button id="cancel-preview" type="button" hidden>Cancelar vista previa</button>
         </div>
+        <p id="preview-status" class="muted" role="status"></p>
       </section>
     </div>
     </div>
@@ -187,6 +204,6 @@
   </main>
   </div>
   <footer>Desarrollado por Diana Laura González Rivera · 2026.</footer>
-  <script type="module" src="./assets/js/app.js"></script>
+  <script type="module" src="./assets/js/app.js?v=diana-final-20261210"></script>
 </body>
 </html>

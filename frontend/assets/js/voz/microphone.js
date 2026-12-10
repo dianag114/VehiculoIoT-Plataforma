@@ -10,6 +10,17 @@ export function microphonePolicyBlocked() {
   return policy?.allowsFeature?.('microphone') === false;
 }
 
+export function speechError(code) {
+  const messages = {
+    'not-allowed': microphoneHelp.denied,
+    'service-not-allowed': microphoneHelp.blocked,
+    'audio-capture': microphoneHelp.missing,
+    network: 'El servicio de reconocimiento de voz del navegador no está disponible.',
+    'no-speech': 'No se detectó voz. Intenta de nuevo o usa la prueba por texto.',
+  };
+  return messages[code] ?? microphoneHelp.unavailable;
+}
+
 export async function queryMicrophonePermission() {
   try {
     return await navigator.permissions?.query({ name: 'microphone' });

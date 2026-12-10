@@ -1,0 +1,20 @@
+export const voiceLimits = Object.freeze({
+  audioMs: 8000, audioBytes: 2 * 1024 * 1024, phraseLength: 200, proposalMs: 20000,
+});
+export const audioTypes = Object.freeze([
+  'audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg',
+]);
+
+export const wakeWord = /^(?:(?:oye|hola|ok|okay) )?(?:ruki|ruqui|ruky|rookie)(?: |$)/;
+export const unsafeWords = /\b(?:no|ni|nunca|jamas|tampoco|quiza|quizas|tal vez|o|u|y|e|luego|despues|tambien|primero|mientras|seguido|ignora|inventa|sin|select|http|https|json)\b/;
+export const turnVerb = '(?:(?:gira(?:r|te)?|dobla(?:r)?|vira(?:r)?|ve|vete|muevete|mueve(?: la excavadora)?|desplazate|dirigete|haz un giro) )?';
+
+export const voicePatterns = Object.freeze({
+  avanzar: /^(?:avanza(?:r)?(?: hacia (?:adelante|delante))?|(?:hacia )?(?:adelante|delante|enfrente|derecho)|(?:mueve(?: la excavadora)?|lleva|ve|sigue|conduce|muevete|desplazate|continua) (?:hacia |para )?(?:adelante|delante|enfrente|derecho|el frente|al frente))$/,
+  retroceder: /^(?:retrocede(?:r)?|reversa|da(?:r)? marcha atras|(?:hacia )?atras|(?:ve|mueve(?: la excavadora)?|muevete|lleva|echate|desplazate) (?:(?:hacia|para) )?atras)$/,
+  'subir brazo': /^(?:(?:sube|subir|levanta|levantar|eleva|elevar) (?:el |la )?(?:brazo|pluma|pala)|mueve (?:el )?brazo hacia arriba)$/,
+  'bajar brazo': /^(?:(?:baja|bajar|desciende|descender) (?:el |la )?(?:brazo|pluma|pala)|mueve (?:el )?brazo hacia abajo)$/,
+  'abrir pala': /^(?:(?:abre|abrir|apertura de) (?:la |el )?(?:pala|cucharon))$/,
+  'cerrar pala': /^(?:(?:cierra|cerrar|cierre de) (?:la |el )?(?:pala|cucharon))$/,
+  detener: /^(?:deten(?:er|te|la)?(?: la excavadora)?|para(?:r|te)?(?: la excavadora)?|alto|stop|frena(?:r)?|deja de moverte|cancela el movimiento)$/,
+});

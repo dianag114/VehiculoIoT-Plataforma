@@ -405,24 +405,41 @@ h1 span {
     linear-gradient(135deg, transparent 49.5%, #8c75af45 50%, transparent 50.5%);
   pointer-events: none;
 }
-.arrow {
+.stick-arrow {
   position: absolute;
   color: #ddd2fc;
-  width: 22px;
-  height: 22px;
+  display: grid;
+  place-items: center;
+  width: 1.45rem;
+  height: 1.45rem;
+  font: 700 1.2rem/1 system-ui, sans-serif;
   pointer-events: none;
 }
-.arrow.up {
+.stick-arrow.up, .stick-arrow.down {
+  left: 50%;
+  translate: -50% 0;
+}
+.stick-arrow.left, .stick-arrow.right {
+  top: 50%;
+  translate: 0 -50%;
+}
+.stick-arrow.up {
   top: 9%;
 }
-.arrow.down {
+.stick-arrow.down {
   bottom: 9%;
 }
-.arrow.left {
+.stick-arrow.left {
   left: 9%;
 }
-.arrow.right {
+.stick-arrow.right {
   right: 9%;
+}
+.joystick:not([data-tracking="true"]) .knob {
+  transition: transform 160ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .joystick:not([data-tracking="true"]) .knob { transition: none; }
 }
 .knob {
   position: absolute;
@@ -449,6 +466,8 @@ h1 span {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.38rem;
 }
+.button-grid .command-selected { border-color: #b89cfa; }
+#movement-status:empty { display: none; }
 .control-button {
   display: flex;
   align-items: center;

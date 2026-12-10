@@ -8,7 +8,7 @@
   </section><section class="services" aria-label="Estado de los servicios">
     <article class="service">
       <div class="service-symbol purple"><i data-lucide="sparkles"></i></div>
-      <div><h2>Inteligencia artificial</h2><p id="status-ai" class="service-state purple-text">Gemini sin conexión de servidor</p></div>
+      <div><h2>Interpretación de Ruki</h2><p id="status-ai" class="service-state purple-text">Intérprete local</p></div>
     </article>
 
 
@@ -29,6 +29,7 @@
         <div class="signal signal-right" aria-hidden="true" id="signal-right"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
       </div>
       <div class="voice-state"><span id="voice-caption" role="status">Micrófono apagado</span><time id="timer">00:00 / 00:08</time></div>
+      <meter id="mic-level" aria-label="Nivel del micrófono" min="0" max="0.3" value="0" hidden></meter>
       <div class="voice-actions">
         <button id="record" class="primary" type="button"><i data-lucide="mic"></i> Grabar</button>
         <button id="finish" class="outline" type="button" disabled><i data-lucide="square"></i> Finalizar</button>

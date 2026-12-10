@@ -1,4 +1,4 @@
-import { microphoneHelp, microphonePolicyBlocked } from './microphone.js';
+import { microphoneHelp, microphonePolicyBlocked, speechError } from './microphone.js?v=diana-final-20261210';
 
 const wakeWord = /^(?:(?:oye|hola|ok|okay)[\s,¡!¿?:–—-]+)?(?:ruki|ruqui|ruky|rookie)(?=$|[\s,.¡!¿?:;–—-])[\s,.¡!¿?:;–—-]*/iu;
 const commandWindow = 7000;
@@ -87,6 +87,7 @@ export class WakeVoice {
     if (session.local) recognition.processLocally = true;
 
     const current = () => this.#session === session && session.recognition === recognition;
+    let finalIndex = -1;
     recognition.onstart = () => {
       if (current()) this.#showListening();
     };
@@ -100,6 +101,8 @@ export class WakeVoice {
           this.#showListening(wakeWord.test(spokenPhrase(transcript)));
           continue;
         }
+        if (i <= finalIndex) continue;
+        finalIndex = i;
         const action = this.#phrase.consume(transcript);
         this.#showListening();
         if (!action) continue;
@@ -116,13 +119,7 @@ export class WakeVoice {
       session.errors += 1;
       if (error === 'network' && session.errors < 3) return;
       this.stop();
-      const messages = {
-        'not-allowed': microphoneHelp.denied,
-        'service-not-allowed': 'El navegador bloqueó el reconocimiento de voz.',
-        'audio-capture': microphoneHelp.missing,
-        network: 'El servicio de voz del navegador no está disponible.',
-      };
-      this.#onError(messages[error] || 'Se interrumpió la escucha. Puedes volver a activar «Ruki».');
+      this.#onError(speechError(error));
     };
     recognition.onend = () => {
       if (!current()) return;

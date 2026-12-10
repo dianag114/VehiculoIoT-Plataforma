@@ -29,6 +29,7 @@ export function createJoystick(stick, knob, onChange) {
   function reset(notify = true) {
     const id = pointer;
     pointer = heldKey = null;
+    stick.dataset.tracking = 'false';
     if (id !== null && stick.hasPointerCapture(id)) stick.releasePointerCapture(id);
     update(null, 0, 0, notify);
   }
@@ -38,7 +39,7 @@ export function createJoystick(stick, knob, onChange) {
     const x = (event.clientX - box.left) / (box.width / 2) - 1;
     const y = (event.clientY - box.top) / (box.height / 2) - 1;
     const command = directionAt(x, y);
-    update(command, command ? x : 0, command ? y : 0);
+    update(command, x, y);
   }
 
   stick.addEventListener('pointerdown', (event) => {
@@ -47,6 +48,7 @@ export function createJoystick(stick, knob, onChange) {
     stick.focus({ preventScroll: true });
     pointer = event.pointerId;
     stick.setPointerCapture(pointer);
+    stick.dataset.tracking = 'true';
     move(event);
   });
   stick.addEventListener('pointermove', (event) => {
@@ -72,7 +74,7 @@ export function createJoystick(stick, knob, onChange) {
     }
   });
   stick.addEventListener('blur', () => {
-    if (heldKey) reset();
+    if (heldKey || pointer !== null) reset();
   });
 
   return {

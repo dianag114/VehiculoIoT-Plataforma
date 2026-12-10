@@ -1,17 +1,18 @@
-import { createJoystick } from './joystick.js';
-import { commandKeys } from './command-catalog.js';
+import { createJoystick } from './joystick.js?v=diana-final-20261210';
+import { commandKeys, labels } from './command-catalog.js';
 
 const views = { manual: 'control', vision: 'gestos', sensor: 'giroscopio', voice: 'voz' };
 const assets = new URL('../../', import.meta.url);
+const release = '?v=diana-final-20261210';
 
 function icons(root) {
   globalThis.lucide?.createIcons({ root, attrs: { 'aria-hidden': 'true' } });
 }
 
 const loaders = {
-  vision: () => import('../gestos/camera-panel.js'),
-  sensor: () => import('../giroscopio/sensor-panel.js'),
-  voice: () => import('../voz/voice-panel.js'),
+  vision: () => import('../gestos/camera-panel.js?v=diana-final-20261210'),
+  sensor: () => import('../giroscopio/sensor-panel.js?v=diana-final-20261210'),
+  voice: () => import('../voz/voice-panel.js?v=diana-final-20261210'),
 };
 
 const movementButtons = {
@@ -22,12 +23,12 @@ const movementButtons = {
 
 export async function mountPractice(method, host, bridge) {
   const name = views[method];
-  const response = await fetch(new URL('views/' + name + '.html', assets));
+  const response = await fetch(new URL('views/' + name + '.html' + release, assets));
   if (!response.ok) throw new Error('No se pudo cargar la vista de ' + name);
   const template = document.createElement('template');
   template.innerHTML = await response.text();
   const root = host.attachShadow({ mode: 'open' });
-  for (const path of ['vendor/bootstrap.min.css', 'css/' + name + '.css', 'css/practicas.css']) {
+  for (const path of ['vendor/bootstrap.min.css', 'css/' + name + '.css' + release, 'css/practicas.css']) {
     const link = document.createElement('link');
     link.rel = 'stylesheet';
     link.href = new URL(path, assets).href;
@@ -43,15 +44,18 @@ export async function mountPractice(method, host, bridge) {
   root.getElementById('open-demos')?.addEventListener('click', bridge.openDemos);
   const stick = root.getElementById('joystick');
   const stickStatus = root.getElementById('stick-state');
+  const movementStatus = root.getElementById('movement-status');
   const joystick = createJoystick(stick, root.getElementById('knob'), key => {
     stickStatus.textContent = movementButtons[key] ?? 'Neutral';
-    if (key && bridge.canPropose(key)) bridge.dispatch(key);
-    else bridge.stop();
+    if (key) {
+      if (bridge.canPropose(key)) bridge.dispatch(key);
+    } else bridge.stop();
   });
   const buttons = Object.entries(movementButtons).map(([key, text]) => {
     const element = document.createElement('button');
     element.type = 'button';
     element.className = 'button soft';
+    element.dataset.command = key;
     const icon = document.createElement('i');
     const arrows = { forward: 'arrow-up', reverse: 'arrow-down', tracksLeft: 'arrow-left',
       tracksRight: 'arrow-right', raise: 'chevron-up', lower: 'chevron-down',
@@ -66,7 +70,7 @@ export async function mountPractice(method, host, bridge) {
       bridge.stop();
     }
     element.addEventListener('pointerdown', event => {
-      if (event.button !== 0 || pointer !== undefined || !bridge.dispatch(key)) return;
+      if (event.button !== 0 || pointer !== undefined || keyboard !== undefined || !bridge.dispatch(key)) return;
       pointer = event.pointerId;
       element.setPointerCapture(pointer);
     });
@@ -76,7 +80,7 @@ export async function mountPractice(method, host, bridge) {
     element.addEventListener('keydown', event => {
       if (![' ', 'Enter'].includes(event.key)) return;
       event.preventDefault();
-      if (!event.repeat && bridge.dispatch(key)) keyboard = event.key;
+      if (!event.repeat && pointer === undefined && keyboard === undefined && bridge.dispatch(key)) keyboard = event.key;
     });
     element.addEventListener('keyup', event => { if (event.key === keyboard) release(); });
     element.addEventListener('blur', release);
@@ -87,9 +91,15 @@ export async function mountPractice(method, host, bridge) {
   icons(root);
   return {
     deactivate() { joystick.reset(false); stickStatus.textContent = 'Neutral'; },
-    update() {
-      for (const { key, element } of buttons) element.disabled = !bridge.canPropose(key);
-      joystick.enable(Object.keys(commandKeys.manual).slice(0, 4).some(key => bridge.canPropose(key)));
+    update(telemetry) {
+      for (const { key, element } of buttons) {
+        element.disabled = !bridge.canPropose(key);
+        const selected = telemetry?.requested === labels[commandKeys.manual[key]];
+        element.classList.toggle('command-selected', selected);
+      }
+      const movement = buttons.find(({ element }) => element.classList.contains('command-selected'));
+      const message = movement ? telemetry.result : '';
+      if (movementStatus.textContent !== message) movementStatus.textContent = message;
     },
   };
 }

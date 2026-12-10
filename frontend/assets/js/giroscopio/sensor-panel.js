@@ -2,6 +2,7 @@ import { SensorManager } from './sensor-manager.js';
 import { calibrate, orientation, calibrateCabin, cabinOrientation } from './orientation-engine.js';
 import { bucketSample, calibrateBucket, ShakeEngine } from './shake-engine.js';
 import { settings } from './config.js';
+import { commandKeys, labels } from '../control/command-catalog.js';
 
 export function mount(host, bridge) {
   const $ = id => host.getElementById(id);
@@ -49,12 +50,14 @@ export function mount(host, bridge) {
   $('deactivate').addEventListener('click', () => { bridge.stop(); deactivate(); });
   let run;
   let watchdog;
+  let pulseTimer;
   enable.disabled = true;
 
   function deactivate(text = 'Sensores apagados') {
     run?.abort();
     run = undefined;
     clearInterval(watchdog);
+    clearTimeout(pulseTimer);
     release();
     button.disabled = false;
     $('calibrate').disabled = $('deactivate').disabled = enable.disabled = true;
@@ -77,12 +80,19 @@ export function mount(host, bridge) {
     run = controller;
     const calibration = [];
     const motionFrames = [];
-    const shake = new ShakeEngine();
+    let shake = new ShakeEngine();
     let neutral, filtered, sample, bucketReference;
     let candidate = 'stop';
     let active = 'stop';
     let candidateSince = 0;
     let lastReading = performance.now();
+    let lastMotion = lastReading;
+
+    function showCommand(key) {
+      const label = labels[commandKeys.sensor[key]];
+      gesture.textContent = label ?? 'Giro de cabina sin comando en la unidad';
+      if (label && held && bridge.canPropose(key) && bridge.dispatch(key)) requested.textContent = label;
+    }
 
     function propose(key, time) {
       if (key !== candidate) {
@@ -97,13 +107,14 @@ export function mount(host, bridge) {
       if (active === key || time - candidateSince < settings.stability) return;
       if (active !== 'stop') bridge.stop();
       active = key;
-      gesture.textContent = key;
-      if (held && bridge.canPropose(key) && bridge.dispatch(key)) requested.textContent = key;
+      showCommand(key);
     }
 
     const manager = new SensorManager(reading => {
       if (!reading) return;
       if (recalibrate) {
+        clearTimeout(pulseTimer);
+        shake = new ShakeEngine();
         neutral = filtered = bucketReference = undefined;
         active = candidate = 'stop';
         calibration.length = motionFrames.length = 0;
@@ -128,6 +139,7 @@ export function mount(host, bridge) {
       filtered = result.filtered;
       if (active !== 'up' && active !== 'down') propose(result.key, reading.time);
     }, motion => {
+      lastMotion = motion.time;
       for (const axis of ['x', 'y', 'z']) {
         showReading(axis, motion.linear?.[axis], ' m/s²');
         showReading('g' + axis, motion.gravity?.[axis], ' m/s²');
@@ -144,9 +156,8 @@ export function mount(host, bridge) {
       const { key } = shake.update(acceleration.vertical, motion.time, acceleration);
       if (!key || active !== 'stop') return;
       active = key;
-      gesture.textContent = key;
-      if (held && bridge.canPropose(key) && bridge.dispatch(key)) requested.textContent = key;
-      setTimeout(() => {
+      showCommand(key);
+      pulseTimer = setTimeout(() => {
         if (run !== controller || active !== key) return;
         bridge.stop();
         active = 'stop';
@@ -161,12 +172,15 @@ export function mount(host, bridge) {
       await manager.start(controller.signal);
       if (run !== controller) return;
       lastReading = performance.now();
+      lastMotion = lastReading;
       $('calibrate').disabled = enable.disabled = false;
       status.textContent = 'Sensores activos';
       watchdog = setInterval(() => {
-        if (performance.now() - lastReading < (neutral ? settings.freshness : 2200)) return;
+        const freshness = neutral ? settings.freshness : 2200;
+        const last = mode.value === 'bucket' ? Math.min(lastReading, lastMotion) : lastReading;
+        if (performance.now() - last < freshness) return;
         bridge.stop();
-        deactivate('No se reciben datos de orientación. Usa un dispositivo con sensores compatibles.');
+        deactivate('Se interrumpieron las lecturas de los sensores. Verifica los permisos y la compatibilidad.');
       }, 150);
     } catch (error) {
       if (run === controller) deactivate(error.message);
