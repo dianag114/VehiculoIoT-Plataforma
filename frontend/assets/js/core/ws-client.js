@@ -28,7 +28,9 @@ export function controlChannel(id, onStatus = ()=>{}) {
     });
   }
   return {catalog:()=>request({tipo:'catalogo'}),status:id=>request({tipo:'estado',id}),
-    order:(command,csrf,key=crypto.randomUUID())=>request({tipo:'orden',id_comando:command,csrf,clave:key}),
+    order:(command,operationId,csrf,key=crypto.randomUUID())=>request({
+      tipo:'orden',id_comando:command,operation_id:operationId,csrf,clave:key
+    }),
     stop:(csrf,key=crypto.randomUUID())=>request({tipo:'detener',csrf,clave:key}),
     bankPulse:(code,stop,csrf)=>request({tipo:'banco_pulso',codigo:code,
       parada_id:stop,armado_local:true,csrf}),

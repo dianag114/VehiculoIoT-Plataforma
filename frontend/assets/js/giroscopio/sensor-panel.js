@@ -19,6 +19,7 @@ export function mount(host, bridge) {
   }
   let held = false;
   let recalibrate = false;
+  let calibrationStarted = 0;
   function release() {
     if (held) bridge.stop();
     held = false;
@@ -43,6 +44,7 @@ export function mount(host, bridge) {
   function requestCalibration() {
     release();
     recalibrate = true;
+    calibrationStarted = performance.now();
     calibrationStatus.textContent = 'Esperando una postura estable…';
   }
   $('calibrate').addEventListener('click', requestCalibration);
@@ -173,12 +175,15 @@ export function mount(host, bridge) {
       if (run !== controller) return;
       lastReading = performance.now();
       lastMotion = lastReading;
+      calibrationStarted = lastReading;
       $('calibrate').disabled = enable.disabled = false;
       status.textContent = 'Sensores activos';
       watchdog = setInterval(() => {
+        const now = performance.now();
+        if (now - calibrationStarted < 2200 && (!neutral || (mode.value === 'bucket' && !bucketReference))) return;
         const freshness = neutral ? settings.freshness : 2200;
         const last = mode.value === 'bucket' ? Math.min(lastReading, lastMotion) : lastReading;
-        if (performance.now() - last < freshness) return;
+        if (now - last < freshness) return;
         bridge.stop();
         deactivate('Se interrumpieron las lecturas de los sensores. Verifica los permisos y la compatibilidad.');
       }, 150);

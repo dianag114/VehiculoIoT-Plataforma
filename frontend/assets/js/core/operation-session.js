@@ -199,6 +199,7 @@ export function createOperationSession({
   return {
     start,
     valid,
+    orderId: () => valid() ? operationId : undefined,
     revoke,
     clear
   };

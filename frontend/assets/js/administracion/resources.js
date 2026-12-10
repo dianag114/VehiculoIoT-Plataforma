@@ -34,7 +34,7 @@ function descriptionFields(values) {
   return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim() || null]));
 }
 
-export function mountResources({ selected, user, refresh, onDenied, preview }) {
+export function mountResources({ selected, user, refresh, onDenied, preview, canPrepareOperation, prepareOperation }) {
   const demoHost = $('user-demos');
   let loaded = 0;
   const readDemo = (demo, unit) => Promise.all([
@@ -108,7 +108,7 @@ export function mountResources({ selected, user, refresh, onDenied, preview }) {
             !Number.isInteger(duration) || duration < 0 || duration > 30000 ||
             !Number.isInteger(pause) || pause < 0 || pause > 30000) return null;
         orders.add(order);
-        return { code, duration, pause };
+        return { code, commandId: Number(matches[0].id_comando), duration, pause };
       });
       function commandSelect(value) {
         const select = document.createElement('select');
@@ -166,6 +166,21 @@ export function mountResources({ selected, user, refresh, onDenied, preview }) {
             $('demo-result').textContent = 'Apaga el control y espera a que termine cualquier orden.';
           }
         }));
+        const compatible = steps.some(step => step.code !== 9) && steps.every((step, index) =>
+          step.code === 9 ? index === steps.length - 1 : step.duration === 200);
+        if (compatible && canPrepareOperation()) {
+          controls.push(button('Seleccionar para operación física', () => {
+            if (generation !== loaded || selected() !== unit) return;
+            if (!prepareOperation(demo.nombre, unit.id_vehiculo, steps)) {
+              $('demo-result').textContent = 'La unidad requiere un canal habilitado para operación física.';
+            }
+          }));
+        } else if (!compatible) {
+          const note = document.createElement('p');
+          note.className = 'muted';
+          note.textContent = 'La operación física admite movimientos de 200 ms y DETENER al final.';
+          controls.push(note);
+        }
       }
       host.replaceChildren(metadata, ...controls, list, form);
     } catch (error) {

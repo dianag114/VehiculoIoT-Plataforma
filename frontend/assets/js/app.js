@@ -1,14 +1,14 @@
 import { mountDashboard } from './administracion/dashboard.js';
-import { createOperationSession } from './core/operation-session.js';
+import { createOperationSession } from './core/operation-session.js?v=diana-validacion-fisica-20261210';
 import { readableCommand, readableDate, readableOrigin } from './monitoreo/format.js';
 import { api } from './core/api-client.js';
 import { operationOrigin } from './core/config.js';
 import { hasVerifiedSafetyContract } from './core/physical-release.js?v=diana-stop-20261209';
-import { monitorChannel, controlChannel } from './core/ws-client.js?v=diana-banco-20261209';
+import { monitorChannel, controlChannel } from './core/ws-client.js?v=diana-validacion-fisica-20261210';
 import { mountBank } from './core/bank.js?v=diana-final-20261210';
 import { commandKeys, labels } from './control/command-catalog.js';
-import { mountPractice } from './control/modalities.js?v=diana-final-20261210';
-import { mountResources } from './administracion/resources.js?v=diana-final-20261210';
+import { mountPractice } from './control/modalities.js?v=diana-validacion-fisica-20261210';
+import { mountResources } from './administracion/resources.js?v=diana-validacion-fisica-20261210';
 import { mountLogin } from './auth/login.js';
 import { mountNavigation } from './core/router.js';
 import { loadCatalog, renderCards } from './catalogo/catalog.js';
@@ -50,7 +50,9 @@ let physicalSequence = 0;
 let transition = false;
 let switchingMethod = false;
 let lockedSession = false;
-let preview;
+let preview, selectedDemo, demoRun;
+const physicalPulseMs = 200;
+const movementIntervalMs = 350;
 const bank = mountBank({
   eligible: () => eligible() && releaseConfiguration?.banco_vehiculo === Number(selected.id_vehiculo),
   ready: () => deviceReady && stopAvailable() && !transition && !stopOrder && !armed && !arming && !preview && !document.hidden &&
@@ -91,6 +93,8 @@ const notice = message => { $('notice').textContent = message; };
 const resources = mountResources({
   selected: () => selected, user: () => user, refresh: loadUnits,
   preview: previewDemo,
+  canPrepareOperation: () => eligible() && hasVerifiedSafetyContract(releaseConfiguration),
+  prepareOperation: preparePhysicalDemo,
   onDenied(error, unit) {
     if (error.status === 401) expireSession();
     if (error.status === 403 && !lockedSession && unit === selected) void verifyAccess(true);
@@ -145,11 +149,13 @@ function refreshControls() {
   else if (selected && deviceReady && !channel?.isReady()) blockers.push('Canal de control sin conexión');
   notice(armed ? 'Control habilitado.' : blockers.length ? blockers.join(' · ') + '.' : 'Control desarmado.');
   $('stop').disabled = transition || !deviceReady || !stopAvailable() || Boolean(stopOrder);
+  $('run-demo').disabled = !readyForDemo() || Boolean(demoRun);
   bank.sync();
   mounted.get(method)?.update?.(telemetry);
 }
 
 function disarm() {
+  interruptDemo();
   armed = false;
   arming = false;
   twin?.stop();
@@ -190,6 +196,7 @@ function deactivateMethod() {
 }
 
 function expireSession() {
+  clearDemoSelection();
   if (lockedSession) return;
   lockedSession = true;
   changeEpoch += 1;
@@ -454,7 +461,11 @@ async function sendPhysical(code, socket, commandId, csrf, bankStopId) {
     let result;
     if (code === 9) result = await socket.stop(csrf);
     else if (bankStopId) result = await socket.bankPulse(code, bankStopId, csrf);
-    else result = await socket.order(commandId, csrf);
+    else {
+      const authorization = operationSession.orderId();
+      if (!authorization) return false;
+      result = await socket.order(commandId, authorization, csrf);
+    }
     const id = result.id;
     report(result.estado ?? 'Respuesta WSS recibida');
     for (let attempt = 0; id && ['ACEPTADO', 'ENVIADO'].includes(result.estado) && attempt < 15; attempt++) {
@@ -466,7 +477,7 @@ async function sendPhysical(code, socket, commandId, csrf, bankStopId) {
     if (id && result.id === id && result.estado === 'CONFIRMADO' && result.confirmado === true) {
       if (stillCurrent()) {
         if (code === 9) bank.confirm(id);
-        else if (!bankStopId && deviceReady && armed && operationSession.valid()) twin?.move(code, 200);
+        else if (!bankStopId && deviceReady && armed && operationSession.valid()) twin?.move(code, physicalPulseMs);
         void refreshMonitor();
       }
       return true;
@@ -479,6 +490,7 @@ async function sendPhysical(code, socket, commandId, csrf, bankStopId) {
 }
 
 function issueStop(force = false) {
+  interruptDemo();
   cancelDemoPreview();
   twin?.stop();
   clearTimeout(physicalDeadline);
@@ -524,7 +536,7 @@ function dispatch(origin, key) {
     disarm();
     return true;
   }
-  if (preview) return false;
+  if (preview || demoRun) return false;
   if (!hasVerifiedSafetyContract(releaseConfiguration)) {
     if (activeOrder || stopOrder || physicalNeedsStop ||
         !bank.select(code)) return false;
@@ -536,12 +548,17 @@ function dispatch(origin, key) {
 
     return true;
   }
+  return Boolean(dispatchMovement(code));
+}
+
+function dispatchMovement(code) {
 
   if (physicalNeedsStop || activeOrder || stopOrder) {
     update({ result: 'Orden en curso. Espera DETENER antes de otro movimiento.' });
     return false;
   }
-  if (!armed || !operationSession.valid() || !ready() || !commands.has(code) || performance.now() - lastSend < 350) {
+  if (!armed || !operationSession.valid() || !ready() || !commands.has(code) ||
+      performance.now() - lastSend < movementIntervalMs) {
     update({ result: 'Orden bloqueada. Verifica la habilitación y el catálogo.' });
     return false;
   }
@@ -561,13 +578,13 @@ function dispatch(origin, key) {
   ).then(confirmed => {
 
     if (sequence !== physicalSequence ||
-        connection !== connectionEpoch) return;
+        connection !== connectionEpoch) return false;
 
     if (!confirmed ||
         !armed ||
         !operationSession.valid()) {
       void emergencyStop();
-      return;
+      return false;
     }
 
     clearTimeout(physicalDeadline);
@@ -576,12 +593,13 @@ function dispatch(origin, key) {
     update({
       result: 'Pulso confirmado. Dispositivo en reposo.'
     });
+    return true;
 
   }).finally(() => {
     activeOrder = undefined;
     refreshControls();
   });
-  return true;
+  return activeOrder;
 }
 
 function createBridge(name) {
@@ -605,7 +623,7 @@ function createBridge(name) {
 
       if (code === 9) return stopAvailable();
 
-      return armed &&
+      return !demoRun && armed &&
         operationSession.valid() &&
         ready() &&
         !activeOrder &&
@@ -665,6 +683,7 @@ async function selectUnit(unit) {
   await emergencyStop();
   if (previous !== epoch || change !== changeEpoch) return;
   deactivateMethod();
+  clearDemoSelection();
   closeControl();
   closeMonitoring();
   resources.clear();
@@ -871,6 +890,7 @@ $('stop').addEventListener('click', () => {
 });
 $('reset-pose').addEventListener('click', () => twin?.resetView());
 $('cancel-preview').addEventListener('click', () => cancelDemoPreview('Vista previa cancelada'));
+$('run-demo').addEventListener('click', () => void runPhysicalDemo());
 $('logout').addEventListener('click', async () => {
   if (transition) return;
   const change = ++changeEpoch;
@@ -971,6 +991,84 @@ function previewDemo(name, steps) {
     next();
   });
   return true;
+}
+
+function clearDemoSelection() {
+  selectedDemo = undefined;
+  $('physical-demo').hidden = true;
+}
+
+function interruptDemo() {
+  if (!demoRun) return;
+  demoRun.abort();
+  demoRun = undefined;
+  $('physical-demo-status').textContent = 'Demo interrumpida';
+}
+
+function preparePhysicalDemo(name, unit, steps) {
+  if (!eligible() || !hasVerifiedSafetyContract(releaseConfiguration) ||
+      Number(selected.id_vehiculo) !== Number(unit) || armed || arming || demoRun) return false;
+  selectedDemo = { unit, steps };
+  $('physical-demo-name').textContent = name;
+  $('physical-demo-status').textContent = 'Habilita la sesión de control antes de iniciar.';
+  $('physical-demo').hidden = false;
+  navigation.go('control');
+  refreshControls();
+  return true;
+}
+
+function readyForDemo() {
+  return selectedDemo && Number(selected?.id_vehiculo) === Number(selectedDemo.unit) &&
+    !activeOrder && !stopOrder && !physicalNeedsStop && !transition && !switchingMethod &&
+    navigation.current === 'control' && armed && operationSession.valid() && ready() &&
+    selectedDemo.steps.every(({ code, commandId }) => commands.get(code) === commandId);
+}
+
+function waitBetweenSteps(ms, signal) {
+  return new Promise(resolve => {
+    if (signal.aborted) return resolve();
+    function stopWaiting() {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stopWaiting);
+      resolve();
+    }
+    const timer = setTimeout(stopWaiting, ms);
+    signal.addEventListener('abort', stopWaiting, { once: true });
+  });
+}
+
+async function runPhysicalDemo() {
+  if (demoRun || !readyForDemo()) return;
+  const { steps } = selectedDemo;
+  const session = new AbortController();
+  deactivateMethod();
+  if (!readyForDemo()) return;
+  demoRun = session;
+  refreshControls();
+  const status = $('physical-demo-status');
+  const wait = lastSend + movementIntervalMs - performance.now();
+  if (wait > 0) await waitBetweenSteps(wait, session.signal);
+  for (const [index, step] of steps.entries()) {
+    if (demoRun !== session) return;
+    if (!readyForDemo()) {
+      void emergencyStop();
+      return;
+    }
+    if (step.code === 9) break;
+    status.textContent = 'Paso ' + (index + 1) + '/' + steps.length + ' · ' + labels[step.code];
+    const outcome = dispatchMovement(step.code);
+    if (!outcome || !await outcome) {
+      if (demoRun === session) void emergencyStop();
+      return;
+    }
+    const interval = Math.max(movementIntervalMs, step.duration + step.pause);
+    await waitBetweenSteps(Math.max(0, lastSend + interval - performance.now()), session.signal);
+  }
+  if (demoRun !== session) return;
+  demoRun = undefined;
+  status.textContent = 'Confirmando DETENER…';
+  const confirmed = await emergencyStop();
+  status.textContent = confirmed ? 'Demo finalizada. DETENER confirmado.' : 'Demo finalizada sin confirmación de DETENER.';
 }
 
 const observeTwin = new IntersectionObserver(entries => {
