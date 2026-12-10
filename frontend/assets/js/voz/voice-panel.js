@@ -39,7 +39,7 @@ export function mount(root, bridge) {
     $('transcript').textContent = text;
     $('proposal-tag').textContent = result ? 'Reconocida' : 'Revisar frase';
     $('proposal-display').textContent = result
-      ? (labels[result.code] ?? virtualCabinLabels[result.code] + ' · solo virtual') : 'Reformula la frase como una sola instrucción.';
+      ? (labels[result.code] ?? virtualCabinLabels[result.code] + (bridge.hasCabinMapping() ? '' : ' · solo virtual')) : 'Reformula la frase como una sola instrucción.';
     if (!result || (!spoken && !bridge.isVirtual())) {
       $('control-message').textContent = result
         ? 'Diagnóstico por texto. No se enviará ninguna orden.'

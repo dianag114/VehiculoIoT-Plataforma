@@ -7,7 +7,7 @@ import { hasVerifiedSafetyContract } from './core/physical-release.js?v=diana-st
 import { monitorChannel, controlChannel } from './core/ws-client.js?v=diana-historial-20261210';
 import { mountBank } from './core/bank.js?v=diana-final-20261210';
 import { commandKeys, labels, virtualVoiceCodes, virtualCabinLabels } from './control/command-catalog.js?v=diana-sensores-20261210';
-import { mountPractice } from './control/modalities.js?v=diana-historial-20261210';
+import { mountPractice } from './control/modalities.js?v=diana-cabina-20261210';
 import { mountResources } from './administracion/resources.js?v=diana-controles-20261210';
 import { mountLogin } from './auth/login.js';
 import { mountNavigation } from './core/router.js?v=diana-controles-20261210';
@@ -72,6 +72,11 @@ let virtualMode = false;
 let monitorForbidden = false;
 let virtualSequence = 0;
 const virtualCabin = { cabinLeft: 10, cabinRight: 11 };
+// Vehículo 1, mapa confirmado del 74HC595: Q2 izquierda y Q3 derecha.
+const cabinOutputs = Object.freeze({ 3: 10, 4: 11 });
+const hasCabinMapping = () => Number(selected?.id_vehiculo) === 1;
+const displayedPhysicalCode = code => hasCabinMapping() ? (cabinOutputs[code] ?? code) : code;
+const physicalLabel = code => virtualCabinLabels[displayedPhysicalCode(code)] ?? labels[code];
 const virtualLabels = { ...labels, ...virtualCabinLabels,
   15: 'EXCAVAR CON LA PALA', 16: 'DESCARGAR LA PALA' };
 const physicalPulseMs = 200;
@@ -82,7 +87,7 @@ const bank = mountBank({
     releaseConfiguration?.banco_vehiculo === Number(selected.id_vehiculo),
   pulse(code, stopId) {
     ++physicalSequence;
-    update({ requested: labels[code] });
+    update({ requested: physicalLabel(code) });
     return sendPhysical(code, channel, undefined, user.csrf, stopId);
   },
 });
@@ -324,7 +329,7 @@ async function refreshMonitor(generation = epoch) {
     if (requestedPresence === presenceRevision) applyDevicePresence(state.conectado);
     $('updated').textContent = readableDate(state.fecha_actualizacion);
     rows('history', history.filter(item => item.origen === 'ESP8266_ACK').slice(0, 10).map(item => ({
-      comando: readableCommand(item.comando),
+      comando: readableCommand(virtualCabinLabels[displayedPhysicalCode(Number(item.codigo))] ?? item.comando),
       modalidad: modalityNames[item.modalidad] ?? '—',
       fecha_hora: readableDate(item.fecha_hora_utc ?? item.fecha_hora),
       estado: 'Confirmado',
@@ -336,10 +341,11 @@ async function refreshMonitor(generation = epoch) {
       .sort((a, b) => Number(a.id_historial) - Number(b.id_historial));
     const latest = acknowledgments.at(-1);
     if (latest) {
-      update({ confirmed: latest.comando ?? labels[latest.codigo] });
+      const confirmedLabel = physicalLabel(Number(latest.codigo)) ?? latest.comando;
+      update({ confirmed: confirmedLabel });
       const id = Number(latest.id_historial);
       if (historicId !== null && id > historicId) {
-        $('reported').textContent = (latest.comando ?? labels[latest.codigo]) + ' · ESP8266_ACK';
+        $('reported').textContent = confirmedLabel + ' · ESP8266_ACK';
         if (Number(latest.codigo) === 9 && !virtualMode && !preview) twin?.stop();
       }
       historicId = Math.max(historicId ?? 0, id);
@@ -491,7 +497,7 @@ async function sendPhysical(code, socket, commandId, csrf, bankStopId, modality)
   const sequence = physicalSequence;
   const stillCurrent = () => current === connectionEpoch && socket === channel && sequence === physicalSequence;
   const report = text => { if (stillCurrent()) update({ result: text }); };
-  report('Solicitud WSS · ' + labels[code]);
+  report('Solicitud WSS · ' + physicalLabel(code));
   try {
     let result;
     if (code === 9) result = await socket.stop(csrf, undefined, modality);
@@ -512,7 +518,7 @@ async function sendPhysical(code, socket, commandId, csrf, bankStopId, modality)
     if (id && result.id === id && result.estado === 'CONFIRMADO' && result.confirmado === true) {
       if (stillCurrent()) {
         if (code === 9) bank.confirm(id);
-        else if (!bankStopId && deviceReady && armed && operationSession.valid()) twin?.move(code, physicalPulseMs);
+        else if (!bankStopId && deviceReady && armed && operationSession.valid()) twin?.move(displayedPhysicalCode(code), physicalPulseMs);
         void refreshMonitor();
       }
       return true;
@@ -578,7 +584,7 @@ function dispatch(origin, key) {
         !bank.select(code)) return false;
 
     update({
-      requested: labels[code],
+      requested: physicalLabel(code),
       result: 'Seleccionado para banco. Confirma el pulso manualmente.'
     });
 
@@ -588,10 +594,17 @@ function dispatch(origin, key) {
 }
 
 function commandFor(origin, key) {
-  return commandKeys[origin]?.[key] ?? (!virtualMode ? undefined :
-    origin === 'sensor' ? virtualCabin[key] :
-    origin === 'voice' ? virtualVoiceCodes[key] :
-    origin === 'vision' && [10, 11, 15, 16].includes(key) ? key : undefined);
+  const regular = commandKeys[origin]?.[key];
+  const cabin = origin === 'sensor' ? virtualCabin[key] :
+    origin === 'voice' ? virtualVoiceCodes[key] : undefined;
+  if (virtualMode) {
+    return regular ?? cabin ?? (origin === 'vision' && [10, 11, 15, 16].includes(key) ? key : undefined);
+  }
+  if (!hasCabinMapping()) return regular;
+  if (cabin) return cabin === cabinOutputs[3] ? 3 : 4;
+  // Las inclinaciones y gestos de orugas no deben accionar la cabina física.
+  if ((origin === 'sensor' || origin === 'vision') && cabinOutputs[regular]) return undefined;
+  return regular;
 }
 
 function dispatchMovement(code, modality) {
@@ -607,7 +620,7 @@ function dispatchMovement(code, modality) {
   }
   lastSend = performance.now();
   physicalNeedsStop = true;
-  update({ requested: labels[code] });
+  update({ requested: physicalLabel(code) });
   const connection = connectionEpoch;
   const sequence = ++physicalSequence;
   clearTimeout(physicalDeadline);
@@ -649,6 +662,7 @@ function createBridge(name) {
   return {
     dispatch: key => dispatch(name, key),
     isVirtual: () => virtualMode,
+    hasCabinMapping,
     openDemos: () => navigation.go('demos'),
     canPropose(key) {
       if (method !== name || preview || transition ||
@@ -657,7 +671,7 @@ function createBridge(name) {
           navigation.current !== 'control') return false;
 
       if (virtualMode) return Boolean(commandFor(name, key));
-      const code = commandKeys[name]?.[key];
+      const code = commandFor(name, key);
 
       if (!hasVerifiedSafetyContract(releaseConfiguration)) {
         if (code === 9) return stopAvailable();
@@ -1190,7 +1204,7 @@ async function runPhysicalDemo() {
       return;
     }
     if (step.code === 9) break;
-    status.textContent = 'Paso ' + (index + 1) + '/' + steps.length + ' · ' + labels[step.code];
+    status.textContent = 'Paso ' + (index + 1) + '/' + steps.length + ' · ' + physicalLabel(step.code);
     const outcome = dispatchMovement(step.code, 'demo');
     if (!outcome || !await outcome) {
       if (demoRun === session) void emergencyStop();

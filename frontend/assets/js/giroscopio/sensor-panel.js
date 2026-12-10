@@ -129,7 +129,12 @@ export function mount(host, bridge) {
 
     function showCommand(key) {
       const cabin = { cabinLeft: 'GIRAR CABINA IZQUIERDA', cabinRight: 'GIRAR CABINA DERECHA' };
-      const label = labels[commandKeys.sensor[key]] || (bridge.isVirtual() ? cabin[key] : undefined);
+      const trackTurn = mode.value === 'drive' && (key === 'left' || key === 'right');
+      if (trackTurn && !bridge.isVirtual() && bridge.hasCabinMapping()) {
+        gesture.textContent = 'Giro de orugas disponible en el gemelo';
+        return;
+      }
+      const label = labels[commandKeys.sensor[key]] || (bridge.isVirtual() || bridge.hasCabinMapping() ? cabin[key] : undefined);
       gesture.textContent = label ?? 'Giro de cabina sin comando en la unidad';
       const enabled = bridge.isVirtual() ? !pausedVirtual : held;
       if (label && enabled && bridge.canPropose(key) && bridge.dispatch(key)) requested.textContent = label;
