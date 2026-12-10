@@ -1,0 +1,25 @@
+--- a/app/routers/websocket.py
++++ b/app/routers/websocket.py
+@@ -33,15 +33,18 @@
+         state = db.execute(select(State.conectado, State.id_comando, State.fecha_actualizacion)
+                            .where(State.id_vehiculo == vehicle_id)).first()
+         entries = db.execute(select(Execution.id, Execution.estado, Execution.reportado,
+-            Execution.actualizado, Command.codigo)
++            Execution.actualizado, Execution.idempotency, Command.codigo, Command.nombre)
+             .join(Command, Command.id_comando == Execution.command_id)
+-            .where(Execution.vehicle_id == vehicle_id, Execution.idempotency.like("wss-%"))
++            .where(Execution.vehicle_id == vehicle_id, Execution.idempotency.like("wss-%"),
++                   Execution.estado.in_(("ACEPTADO", "ENVIADO", "CONFIRMADO")))
+             .order_by(Execution.actualizado.desc(), Execution.creado.desc(), Execution.id.desc())
+             .limit(10)).all()
+         orders = [{
+-            "id": item.id, "codigo": item.codigo, "estado": item.estado,
+-            "confirmado": bool(item.reportado),
++            "id": item.id, "codigo": item.codigo, "comando": item.nombre, "estado": item.estado,
++            "confirmado": item.estado == "CONFIRMADO" and bool(item.reportado),
+             "actualizado": item.actualizado.isoformat() + "Z",
++            "modalidad": ("banco" if item.idempotency.startswith("wss-banco-")
++                          else item.idempotency.partition(":")[2] or None),
+         } for item in reversed(entries)]
+         revision = hashlib.sha256(json.dumps(
+             [tuple(state) if state else None, orders, *map(tuple, rows)],

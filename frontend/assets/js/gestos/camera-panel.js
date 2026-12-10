@@ -1,4 +1,4 @@
-import { startVision } from './vision-input.js?v=diana-monitor-20261210';
+import { startVision } from './vision-input.js?v=diana-cabina-fisica-20261210';
 import { sensitivity } from './gesture-config.js';
 
 export function mount(root, bridge) {
@@ -81,6 +81,7 @@ export function mount(root, bridge) {
         signal: controller.signal,
         options: () => ({
           virtual: bridge.isVirtual(),
+          physicalCabin: bridge.hasCabinMapping(),
           accessories: accessoryMode.checked,
           mode: $('control-mode').value,
           sensitivity: sensitivity[$('sensitivity').value],

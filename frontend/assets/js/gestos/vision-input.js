@@ -127,7 +127,9 @@ export async function startVision(video, canvas, { signal, options, onReset, onF
         }
         const key = result.kind === 'gesture' ? result.gesture : undefined;
         const simulationCode = state.virtual ? virtualCommands[key] : undefined;
-        const code = commands[key] ?? simulationCode;
+        const physicalCabin = state.physicalCabin && (key === 'TORRETA_IZQUIERDA' || key === 'TORRETA_DERECHA')
+          ? virtualCommands[key] : undefined;
+        const code = commands[key] ?? simulationCode ?? physicalCabin;
         onStatus(key ? gestureNames[key] + (simulationCode ? ' · virtual' : code ? '' : ' · sin comando autorizado') : result.reason, true);
         if (key !== candidate) {
           candidate = key;

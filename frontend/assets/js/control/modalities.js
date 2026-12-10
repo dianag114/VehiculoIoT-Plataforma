@@ -10,7 +10,7 @@ function icons(root) {
 }
 
 const loaders = {
-  vision: () => import('../gestos/camera-panel.js?v=diana-monitor-20261210'),
+  vision: () => import('../gestos/camera-panel.js?v=diana-cabina-fisica-20261210'),
   sensor: () => import('../giroscopio/sensor-panel.js?v=diana-cabina-20261210'),
   voice: () => import('../voz/voice-panel.js?v=diana-monitor-20261210'),
 };

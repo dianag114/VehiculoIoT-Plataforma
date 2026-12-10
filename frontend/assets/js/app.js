@@ -7,7 +7,7 @@ import { hasVerifiedSafetyContract } from './core/physical-release.js?v=diana-st
 import { monitorChannel, controlChannel } from './core/ws-client.js?v=diana-historial-20261210';
 import { mountBank } from './core/bank.js?v=diana-final-20261210';
 import { commandKeys, labels, virtualVoiceCodes, virtualCabinLabels } from './control/command-catalog.js?v=diana-sensores-20261210';
-import { mountPractice } from './control/modalities.js?v=diana-monitor-20261210';
+import { mountPractice } from './control/modalities.js?v=diana-cabina-fisica-20261210';
 import { mountResources } from './administracion/resources.js?v=diana-controles-20261210';
 import { mountLogin } from './auth/login.js';
 import { mountNavigation } from './core/router.js?v=diana-controles-20261210';
@@ -43,6 +43,7 @@ let checkingAccess = false;
 let refreshing;
 let refreshQueued = false;
 let historicId = null;
+let livePhysicalHistory = false;
 const confirmedExecutions = new Set();
 const physicalReplays = [];
 let replayTimer;
@@ -275,6 +276,7 @@ function applyPhysicalAck(id, code, baseline = false) {
 }
 
 function closeMonitoring() {
+  livePhysicalHistory = false;
   stopPhysicalReplay();
   confirmedExecutions.clear();
   clearTimeout(reconnectTimer);
@@ -369,6 +371,18 @@ async function verifyUnits() {
   }
 }
 
+function renderLivePhysicalHistory(entries) {
+  const states = { ACEPTADO: 'Aceptado', ENVIADO: 'Enviado al ESP8266', CONFIRMADO: 'Confirmado' };
+  rows('history', entries.slice(-10).reverse().map(item => ({
+    comando: readableCommand(physicalLabel(Number(item.codigo)) ?? item.comando),
+    modalidad: modalityNames[item.modalidad] ?? '—',
+    fecha_hora: readableDate(item.actualizado),
+    estado: states[item.estado] ?? readableCommand(item.estado),
+    confirmacion: item.confirmado === true ? 'ESP8266 · ACK' : 'Pendiente',
+  })), ['comando', 'modalidad', 'fecha_hora', 'estado', 'confirmacion']);
+  $('empty').textContent = entries.length ? '' : 'Sin movimientos físicos registrados';
+}
+
 async function refreshMonitor(generation = epoch) {
   if (generation !== epoch || lockedSession || !selected || monitorForbidden) return;
   if (refreshing === generation) {
@@ -383,14 +397,16 @@ async function refreshMonitor(generation = epoch) {
     if (generation !== epoch) return;
     if (requestedPresence === presenceRevision) applyDevicePresence(state.conectado);
     $('updated').textContent = readableDate(state.fecha_actualizacion);
-    rows('history', history.filter(item => item.origen === 'ESP8266_ACK').slice(0, 10).map(item => ({
-      comando: readableCommand(virtualCabinLabels[displayedPhysicalCode(Number(item.codigo))] ?? item.comando),
-      modalidad: modalityNames[item.modalidad] ?? '—',
-      fecha_hora: readableDate(item.fecha_hora_utc ?? item.fecha_hora),
-      estado: 'Confirmado',
-      confirmacion: 'ESP8266 · ACK',
-    })), ['comando', 'modalidad', 'fecha_hora', 'estado', 'confirmacion']);
-    $('empty').textContent = history.some(item => item.origen === 'ESP8266_ACK') ? '' : 'Sin movimientos físicos confirmados';
+    if (!livePhysicalHistory) {
+      rows('history', history.filter(item => item.origen === 'ESP8266_ACK').slice(0, 10).map(item => ({
+        comando: readableCommand(virtualCabinLabels[displayedPhysicalCode(Number(item.codigo))] ?? item.comando),
+        modalidad: modalityNames[item.modalidad] ?? '—',
+        fecha_hora: readableDate(item.fecha_hora_utc ?? item.fecha_hora),
+        estado: 'Confirmado',
+        confirmacion: 'ESP8266 · ACK',
+      })), ['comando', 'modalidad', 'fecha_hora', 'estado', 'confirmacion']);
+      $('empty').textContent = history.some(item => item.origen === 'ESP8266_ACK') ? '' : 'Sin movimientos físicos confirmados';
+    }
     const acknowledgments = history
       .filter(item => item.origen === 'ESP8266_ACK' && Number.isSafeInteger(Number(item.id_historial)))
       .sort((a, b) => Number(a.id_historial) - Number(b.id_historial));
@@ -453,6 +469,8 @@ function monitor(generation) {
         refreshControls();
       }
       if (Array.isArray(event.ejecuciones)) {
+        livePhysicalHistory = true;
+        renderLivePhysicalHistory(event.ejecuciones);
         for (const entry of event.ejecuciones) {
           if (entry?.estado === 'CONFIRMADO' && entry.confirmado === true) {
             applyPhysicalAck(entry.id, entry.codigo, event.tipo === 'conexion');
@@ -471,6 +489,8 @@ function monitor(generation) {
       update({ wss: state });
       if (state === 'Conectado') delay = 1000;
       if (state === 'Desconectado') {
+        livePhysicalHistory = false;
+        void refreshMonitor(generation);
         reconnectTimer = setTimeout(connect, delay);
         delay = Math.min(delay * 2, 15000);
       }
@@ -664,7 +684,8 @@ function dispatch(origin, key) {
 function commandFor(origin, key) {
   const regular = commandKeys[origin]?.[key];
   const cabin = origin === 'sensor' ? virtualCabin[key] :
-    origin === 'voice' ? virtualVoiceCodes[key] : undefined;
+    origin === 'voice' ? virtualVoiceCodes[key] :
+    origin === 'vision' && (key === 10 || key === 11) ? key : undefined;
   if (virtualMode) {
     return regular ?? cabin ?? (origin === 'vision' && [10, 11, 15, 16].includes(key) ? key : undefined);
   }
