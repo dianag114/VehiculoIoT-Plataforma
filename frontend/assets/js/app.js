@@ -7,7 +7,7 @@ import { hasVerifiedSafetyContract } from './core/physical-release.js?v=diana-st
 import { monitorChannel, controlChannel } from './core/ws-client.js?v=diana-validacion-fisica-20261210';
 import { mountBank } from './core/bank.js?v=diana-final-20261210';
 import { commandKeys, labels } from './control/command-catalog.js';
-import { mountPractice } from './control/modalities.js?v=diana-validacion-fisica-20261210';
+import { mountPractice } from './control/modalities.js?v=diana-presentacion-20261210';
 import { mountResources } from './administracion/resources.js?v=diana-validacion-fisica-20261210';
 import { mountLogin } from './auth/login.js';
 import { mountNavigation } from './core/router.js';
@@ -51,11 +51,17 @@ let transition = false;
 let switchingMethod = false;
 let lockedSession = false;
 let preview, selectedDemo, demoRun;
+let virtualMode = false;
+let monitorForbidden = false;
+let virtualSequence = 0;
+const virtualCabin = { cabinLeft: 10, cabinRight: 11 };
+const virtualLabels = { ...labels, 10: 'GIRAR CABINA IZQUIERDA', 11: 'GIRAR CABINA DERECHA',
+  15: 'EXCAVAR CON LA PALA', 16: 'DESCARGAR LA PALA' };
 const physicalPulseMs = 200;
 const movementIntervalMs = 350;
 const bank = mountBank({
-  eligible: () => eligible() && releaseConfiguration?.banco_vehiculo === Number(selected.id_vehiculo),
-  ready: () => deviceReady && stopAvailable() && !transition && !stopOrder && !armed && !arming && !preview && !document.hidden &&
+  eligible: () => !virtualMode && eligible() && releaseConfiguration?.banco_vehiculo === Number(selected.id_vehiculo),
+  ready: () => deviceReady && stopAvailable() && !transition && !stopOrder && !armed && !arming && !preview && !virtualMode && !document.hidden &&
     releaseConfiguration?.banco_vehiculo === Number(selected.id_vehiculo),
   pulse(code, stopId) {
     ++physicalSequence;
@@ -115,13 +121,13 @@ function rows(target, items, fields) {
 }
 
 function eligible() {
-  return !lockedSession && operationOrigin && serverAllowsReal && selected && user?.rol === 'USUARIO' &&
+  return !lockedSession && !monitorForbidden && operationOrigin && serverAllowsReal && selected && user?.rol === 'USUARIO' &&
     user.control_habilitado === true && Array.isArray(user.unidades_control) &&
     user.unidades_control.some(id => Number(id) === Number(selected.id_vehiculo));
 }
 
 function ready() {
-  return !preview && !bank.inProgress() && hasVerifiedSafetyContract(releaseConfiguration) && eligible() && deviceReady && channel?.isReady() && commands.has(9) &&
+  return !preview && !virtualMode && !bank.inProgress() && hasVerifiedSafetyContract(releaseConfiguration) && eligible() && deviceReady && channel?.isReady() && commands.has(9) &&
     typeof user.csrf === 'string' && Boolean(user.csrf) && !document.hidden;
 }
 
@@ -140,15 +146,21 @@ function refreshControls() {
       ? 'Apagado'
       : 'Encendido';
   $('arm').dataset.armed = String(armed);
-  $('mode-label').textContent = armed ? 'Habilitado' : 'Bloqueado';
+  $('mode-label').textContent = virtualMode || preview ? 'Simulación local' : armed ? 'Habilitado' : 'Bloqueado';
   const blockers = [];
   if (!selected) blockers.push('Selecciona una unidad');
   else if (!deviceReady) blockers.push('Comprueba la conexión del dispositivo');
   if (!hasVerifiedSafetyContract(releaseConfiguration)) blockers.push('Movimiento pendiente de validación física');
   if (selected && deviceReady && !eligible()) blockers.push('La sesión o unidad no autoriza el control');
   else if (selected && deviceReady && !channel?.isReady()) blockers.push('Canal de control sin conexión');
-  notice(armed ? 'Control habilitado.' : blockers.length ? blockers.join(' · ') + '.' : 'Control desarmado.');
-  $('stop').disabled = transition || !deviceReady || !stopAvailable() || Boolean(stopOrder);
+  notice(virtualMode || preview ? 'Simulación local · solo gemelo digital.' :
+    user?.rol === 'ADMINISTRADOR' ? 'Administración: la operación física requiere iniciar sesión como operador asignado.' :
+    armed ? 'Control habilitado.' : blockers.length ? blockers.join(' · ') + '.' : 'Control desarmado.');
+  $('virtual-mode').disabled = transition || armed || arming || Boolean(stopOrder || activeOrder || demoRun) ||
+    physicalNeedsStop || bank.inProgress();
+  $('virtual-mode').setAttribute('aria-pressed', String(virtualMode));
+  $('virtual-mode').textContent = virtualMode ? 'Salir de demostración virtual' : 'Demostración virtual';
+  $('stop').disabled = transition || (!(virtualMode || preview) && (!deviceReady || !stopAvailable() || Boolean(stopOrder)));
   $('run-demo').disabled = !readyForDemo() || Boolean(demoRun);
   bank.sync();
   mounted.get(method)?.update?.(telemetry);
@@ -158,8 +170,10 @@ function disarm() {
   interruptDemo();
   armed = false;
   arming = false;
-  twin?.stop();
-  mounted.get('voice')?.invalidate?.();
+  if (!virtualMode && !preview) {
+    twin?.stop();
+    mounted.get('voice')?.invalidate?.();
+  }
   void operationSession.revoke();
   const unlock = releaseLock;
   releaseLock = undefined;
@@ -228,7 +242,7 @@ async function verifyAccess(checkUnits = false) {
       const profile = await api.me();
       if (lockedSession) return false;
       if (profile.rol !== user.rol ||
-          (profile.id_usuario != null && user.id_usuario != null && profile.id_usuario !== user.id_usuario)) {
+          (profile.id != null && user.id != null && profile.id !== user.id)) {
         expireSession();
         return false;
       }
@@ -276,7 +290,7 @@ async function verifyUnits() {
 }
 
 async function refreshMonitor(generation = epoch) {
-  if (generation !== epoch || lockedSession || !selected) return;
+  if (generation !== epoch || lockedSession || !selected || monitorForbidden) return;
   if (refreshing === generation) {
     refreshQueued = true;
     return;
@@ -303,7 +317,7 @@ async function refreshMonitor(generation = epoch) {
       const id = Number(latest.id_historial);
       if (historicId !== null && id > historicId) {
         $('reported').textContent = (latest.comando ?? labels[latest.codigo]) + ' · ESP8266_ACK';
-        if (Number(latest.codigo) === 9) twin?.stop();
+        if (Number(latest.codigo) === 9 && !virtualMode && !preview) twin?.stop();
       }
       historicId = Math.max(historicId ?? 0, id);
     } else if (historicId === null) {
@@ -319,16 +333,13 @@ async function refreshMonitor(generation = epoch) {
       return;
     }
     if (error.status === 403) {
-      serverAllowsReal = false;
-      releaseConfiguration = undefined;
-      twin?.resetPose();
+      monitorForbidden = true;
       $('reported').textContent = '—';
       $('updated').textContent = 'Sin acceso';
       rows('history', [], []);
-      update({ confirmed: '—', requested: '—', result: 'Acceso revocado', wss: 'Sin acceso' });
+      update({ confirmed: '—', requested: '—', result: 'Monitoreo restringido para esta unidad', wss: 'Sin acceso' });
       closeMonitoring();
       closeControl();
-      resources.clear();
       refreshQueued = false;
       void verifyAccess(true);
     }
@@ -343,7 +354,7 @@ async function refreshMonitor(generation = epoch) {
 }
 
 function monitor(generation) {
-  if (generation !== epoch || !selected || !operationOrigin) return;
+  if (generation !== epoch || !selected || !operationOrigin || monitorForbidden) return;
   let delay = 1000;
   update({ wss: 'Reconectando' });
   const connect = () => {
@@ -528,8 +539,9 @@ function emergencyStop() {
 function dispatch(origin, key) {
   if (origin !== method || transition || switchingMethod || lockedSession || document.hidden ||
       navigation.current !== 'control') return false;
-  const code = commandKeys[origin][key];
+  const code = commandFor(origin, key);
   if (!code) return false;
+  if (virtualMode) return playVirtual(code);
   if (code === 9) {
     if (!stopAvailable()) return false;
     void requestStop(true);
@@ -549,6 +561,12 @@ function dispatch(origin, key) {
     return true;
   }
   return Boolean(dispatchMovement(code));
+}
+
+function commandFor(origin, key) {
+  return commandKeys[origin]?.[key] ?? (!virtualMode ? undefined :
+    origin === 'sensor' ? virtualCabin[key] :
+    origin === 'vision' && [10, 11, 15, 16].includes(key) ? key : undefined);
 }
 
 function dispatchMovement(code) {
@@ -605,6 +623,7 @@ function dispatchMovement(code) {
 function createBridge(name) {
   return {
     dispatch: key => dispatch(name, key),
+    isVirtual: () => virtualMode,
     openDemos: () => navigation.go('demos'),
     canPropose(key) {
       if (method !== name || preview || transition ||
@@ -612,6 +631,7 @@ function createBridge(name) {
           document.hidden ||
           navigation.current !== 'control') return false;
 
+      if (virtualMode) return Boolean(commandFor(name, key));
       const code = commandKeys[name]?.[key];
 
       if (!hasVerifiedSafetyContract(releaseConfiguration)) {
@@ -633,6 +653,10 @@ function createBridge(name) {
     },
     stop: () => {
       if (method !== name || switchingMethod) return;
+      if (virtualMode) {
+        stopVirtual();
+        return;
+      }
 
       if (physicalNeedsStop) {
         void emergencyStop();
@@ -645,7 +669,8 @@ function createBridge(name) {
 
 async function showMethod(next) {
   if (method !== next) {
-    void emergencyStop();
+    if (virtualMode) stopVirtual();
+    else void emergencyStop();
     deactivateMethod();
   }
   method = next;
@@ -682,12 +707,14 @@ async function selectUnit(unit) {
   refreshControls();
   await emergencyStop();
   if (previous !== epoch || change !== changeEpoch) return;
+  if (virtualMode) stopVirtual();
   deactivateMethod();
   clearDemoSelection();
   closeControl();
   closeMonitoring();
   resources.clear();
   selected = unit;
+  monitorForbidden = false;
   if (user?.rol === 'ADMINISTRADOR') dashboard.unitChanged();
   historicId = null;
   deviceReady = false;
@@ -758,8 +785,10 @@ function applyDevicePresence(connected) {
   deviceReady = [1, '1', true].includes(connected);
   if (!deviceReady) {
     bank.reset();
-    twin?.stop();
-    mounted.get('voice')?.invalidate?.();
+    if (!virtualMode && !preview) {
+      twin?.stop();
+      mounted.get('voice')?.invalidate?.();
+    }
     if (armed || arming) void emergencyStop();
   }
   setHardware(deviceReady ? 'Conectado según backend' :
@@ -884,9 +913,33 @@ $('arm').addEventListener('click', async () => {
   });
 });
 $('stop').addEventListener('click', () => {
+  if (virtualMode || preview) {
+    cancelDemoPreview('Simulación detenida');
+    stopVirtual();
+    return;
+  }
   void requestStop();
   deactivateMethod();
   disarm();
+});
+$('virtual-mode').addEventListener('click', () => {
+  if ($('virtual-mode').disabled) return;
+  cancelDemoPreview();
+  deactivateMethod();
+  bank.reset();
+  virtualMode = !virtualMode;
+  stopVirtual();
+  twin?.resetPose();
+  $('pose').textContent = virtualMode ? 'Demostración virtual · sin hardware' : 'Pose estimada';
+  if (virtualMode) void loadTwin();
+  else $('preview-status').textContent = '';
+  refreshControls();
+});
+$('presentation-demo').addEventListener('click', () => {
+  const demonstration = [1, 3, 5, 7, 8, 6, 9].map(code => ({ code, duration: code === 9 ? 0 : 720, pause: 180 }));
+  if (!previewDemo('Secuencia virtual de presentación', demonstration)) {
+    $('demo-result').textContent = 'Detén la operación física antes de iniciar la vista previa.';
+  }
 });
 $('reset-pose').addEventListener('click', () => twin?.resetView());
 $('cancel-preview').addEventListener('click', () => cancelDemoPreview('Vista previa cancelada'));
@@ -916,7 +969,10 @@ $('logout').addEventListener('click', async () => {
 });
 
 function suspend() {
-  void emergencyStop();
+  if (virtualMode || preview) {
+    cancelDemoPreview();
+    stopVirtual();
+  } else void emergencyStop();
   deactivateMethod();
 }
 document.addEventListener('visibilitychange', () => {
@@ -924,7 +980,7 @@ document.addEventListener('visibilitychange', () => {
   else void verifyAccess().then(allowed => { if (allowed) void refreshMonitor(); });
 });
 window.addEventListener('blur', () => {
-  if (armed || preview) suspend();
+  if (armed || preview || virtualMode) suspend();
 });
 window.addEventListener('offline', suspend);
 window.addEventListener('pagehide', event => {
@@ -946,12 +1002,34 @@ function loadTwin() {
   return twinLoading;
 }
 
+function stopVirtual() {
+  virtualSequence += 1;
+  twin?.stop();
+  if (virtualMode) $('preview-status').textContent = 'Simulación · DETENER';
+}
+
+function playVirtual(code) {
+  if (!virtualLabels[code] || preview) return false;
+  if (code === 9) {
+    stopVirtual();
+    return true;
+  }
+  const sequence = ++virtualSequence;
+  $('preview-status').textContent = 'Simulación · ' + virtualLabels[code];
+  void loadTwin().then(() => {
+    if (!virtualMode || preview || sequence !== virtualSequence) return;
+    if (twin) twin.move(code, 650);
+    else $('preview-status').textContent = 'Simulación no disponible: el navegador no pudo abrir el modelo 3D.';
+  });
+  return true;
+}
+
 function cancelDemoPreview(message = 'Vista previa cancelada') {
   if (!preview) return;
   clearTimeout(preview.timer);
   preview = undefined;
   twin?.resetPose();
-  $('pose').textContent = twin ? 'Pose estimada' : 'Vista de referencia';
+  $('pose').textContent = virtualMode ? 'Demostración virtual · sin hardware' : twin ? 'Pose estimada' : 'Vista de referencia';
   $('preview-status').textContent = message;
   $('cancel-preview').hidden = true;
   refreshControls();
@@ -959,7 +1037,7 @@ function cancelDemoPreview(message = 'Vista previa cancelada') {
 
 function previewDemo(name, steps) {
   if (armed || arming || activeOrder || stopOrder || physicalNeedsStop || transition || bank.inProgress() ||
-      !user || !selected || document.hidden) return false;
+      !user || document.hidden) return false;
   cancelDemoPreview();
   deactivateMethod();
   bank.reset();
@@ -984,7 +1062,7 @@ function previewDemo(name, steps) {
         cancelDemoPreview('Vista previa finalizada');
         return;
       }
-      $('preview-status').textContent = name + ' · ' + session.index + '/' + steps.length + ' · ' + labels[step.code];
+      $('preview-status').textContent = name + ' · ' + session.index + '/' + steps.length + ' · ' + virtualLabels[step.code];
       twin.move(step.code, step.duration);
       session.timer = setTimeout(next, step.duration + step.pause);
     }

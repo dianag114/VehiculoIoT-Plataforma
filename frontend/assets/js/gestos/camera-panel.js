@@ -1,4 +1,4 @@
-import { startVision } from './vision-input.js?v=diana-final-20261210';
+import { startVision } from './vision-input.js?v=diana-presentacion-20261210';
 import { sensitivity } from './gesture-config.js';
 
 export function mount(root, bridge) {
@@ -74,6 +74,7 @@ export function mount(root, bridge) {
       await startVision(video, canvas, {
         signal: controller.signal,
         options: () => ({
+          virtual: bridge.isVirtual(),
           mode: $('control-mode').value,
           sensitivity: sensitivity[$('sensitivity').value],
           recalibrate: calibrationRequested,

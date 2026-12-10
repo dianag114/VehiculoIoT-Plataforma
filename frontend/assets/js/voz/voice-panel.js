@@ -40,14 +40,14 @@ export function mount(root, bridge) {
     $('proposal-tag').textContent = result ? 'Reconocida' : 'Revisar frase';
     $('proposal-display').textContent = result
       ? labels[result.code] : 'Reformula la frase como una sola instrucción.';
-    if (!result || !spoken) {
+    if (!result || (!spoken && !bridge.isVirtual())) {
       $('control-message').textContent = result
         ? 'Diagnóstico por texto. No se enviará ninguna orden.'
         : 'Espera una instrucción válida.';
-    } else if (result.code === 9) {
+    } else if (result.code === 9 && spoken) {
       const accepted = bridge.dispatch(result.key);
       $('control-message').textContent = accepted
-        ? 'Se solicitó DETENER. Revisa la confirmación en Control.'
+        ? bridge.isVirtual() ? 'Gemelo detenido.' : 'Se solicitó DETENER. Revisa la confirmación en Control.'
         : 'DETENER requiere un canal de control autorizado.';
     } else {
       proposal = result;
@@ -56,7 +56,9 @@ export function mount(root, bridge) {
         $('proposal-tag').textContent = 'Caducada';
         $('control-message').textContent = 'Di nuevamente el movimiento.';
       }, voiceLimits.proposalMs);
-      $('control-message').textContent = 'La orden requiere confirmación y autorización.';
+      $('control-message').textContent = bridge.isVirtual()
+        ? 'Confirma para mover el gemelo en simulación.'
+        : 'La orden requiere confirmación y autorización.';
     }
     update();
   }

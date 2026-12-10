@@ -3,6 +3,7 @@ import { calibrateNeutral, interpret, stableNeutral, averageNeutral } from './ge
 import { gestureNames } from './gesture-config.js';
 
 const commands = { ADELANTE: 1, 'ATRÁS': 2, ORUGAS_IZQUIERDA: 3, ORUGAS_DERECHA: 4 };
+const virtualCommands = { TORRETA_IZQUIERDA: 10, TORRETA_DERECHA: 11, EXCAVAR: 15, DESCARGAR: 16 };
 
 function draw(canvas, video, hands, connections) {
   const { videoWidth: width, videoHeight: height } = video;
@@ -88,8 +89,9 @@ export async function startVision(video, canvas, { signal, options, onReset, onF
           return;
         }
         const key = result.kind === 'gesture' ? result.gesture : undefined;
-        const code = commands[key];
-        onStatus(key ? gestureNames[key] + (code ? '' : ' · sin comando autorizado') : result.reason, true);
+        const simulationCode = state.virtual ? virtualCommands[key] : undefined;
+        const code = commands[key] ?? simulationCode;
+        onStatus(key ? gestureNames[key] + (simulationCode ? ' · virtual' : code ? '' : ' · sin comando autorizado') : result.reason, true);
         if (key !== candidate) {
           candidate = key;
           candidateSince = performance.now();

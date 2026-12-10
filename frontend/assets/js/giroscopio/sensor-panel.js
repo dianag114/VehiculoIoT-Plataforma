@@ -53,6 +53,7 @@ export function mount(host, bridge) {
   let run;
   let watchdog;
   let pulseTimer;
+  let waitingForData = false;
   enable.disabled = true;
 
   function deactivate(text = 'Sensores apagados') {
@@ -91,7 +92,8 @@ export function mount(host, bridge) {
     let lastMotion = lastReading;
 
     function showCommand(key) {
-      const label = labels[commandKeys.sensor[key]];
+      const cabin = { cabinLeft: 'GIRAR CABINA IZQUIERDA', cabinRight: 'GIRAR CABINA DERECHA' };
+      const label = labels[commandKeys.sensor[key]] || (bridge.isVirtual() ? cabin[key] : undefined);
       gesture.textContent = label ?? 'Giro de cabina sin comando en la unidad';
       if (label && held && bridge.canPropose(key) && bridge.dispatch(key)) requested.textContent = label;
     }
@@ -102,7 +104,11 @@ export function mount(host, bridge) {
         candidateSince = time;
       }
       if (key === 'stop' || key === 'conflict') {
-        if (active !== 'stop') bridge.stop();
+        if (active !== 'stop') {
+          bridge.stop();
+          if (key === 'stop') requested.textContent = 'DETENER';
+        }
+        gesture.textContent = key === 'stop' ? 'DETENER · posición neutral' : 'Inclinaciones en conflicto';
         active = 'stop';
         return;
       }
@@ -141,19 +147,22 @@ export function mount(host, bridge) {
       filtered = result.filtered;
       if (active !== 'up' && active !== 'down') propose(result.key, reading.time);
     }, motion => {
-      lastMotion = motion.time;
       for (const axis of ['x', 'y', 'z']) {
         showReading(axis, motion.linear?.[axis], ' m/s²');
         showReading('g' + axis, motion.gravity?.[axis], ' m/s²');
       }
-      if (mode.value !== 'bucket' || !neutral || !sample || motion.time - sample.time > settings.freshness) return;
+      if (!motion.linear && !motion.gravity) return;
+      lastMotion = motion.time;
+      if (mode.value !== 'bucket' || !neutral || !sample) return;
+      const orientationFresh = motion.time - sample.time <= settings.freshness;
+      if (!orientationFresh && !bridge.isVirtual()) return;
       if (!bucketReference) {
         motionFrames.push(motion);
         while (motionFrames.length > 30) motionFrames.shift();
         bucketReference = calibrateBucket(motionFrames, sample);
         return;
       }
-      const acceleration = bucketSample(motion, sample, bucketReference);
+      const acceleration = bucketSample(motion, orientationFresh ? sample : null, bucketReference);
       if (!acceleration) return;
       const { key } = shake.update(acceleration.vertical, motion.time, acceleration);
       if (!key || active !== 'stop') return;
@@ -163,6 +172,8 @@ export function mount(host, bridge) {
         if (run !== controller || active !== key) return;
         bridge.stop();
         active = 'stop';
+        gesture.textContent = 'DETENER · posición neutral';
+        requested.textContent = 'DETENER';
       }, settings.pulse);
     });
 
@@ -176,16 +187,28 @@ export function mount(host, bridge) {
       lastReading = performance.now();
       lastMotion = lastReading;
       calibrationStarted = lastReading;
+      waitingForData = false;
       $('calibrate').disabled = enable.disabled = false;
       status.textContent = 'Sensores activos';
       watchdog = setInterval(() => {
         const now = performance.now();
         if (now - calibrationStarted < 2200 && (!neutral || (mode.value === 'bucket' && !bucketReference))) return;
         const freshness = neutral ? settings.freshness : 2200;
-        const last = mode.value === 'bucket' ? Math.min(lastReading, lastMotion) : lastReading;
-        if (now - last < freshness) return;
-        bridge.stop();
-        deactivate('Se interrumpieron las lecturas de los sensores. Verifica los permisos y la compatibilidad.');
+        const last = mode.value === 'bucket'
+          ? bridge.isVirtual() && neutral ? lastMotion : Math.min(lastReading, lastMotion)
+          : lastReading;
+        if (now - last < freshness) {
+          if (waitingForData) {
+            waitingForData = false;
+            status.textContent = 'Sensores activos';
+          }
+          return;
+        }
+        if (waitingForData) return;
+        waitingForData = true;
+        release();
+        requestCalibration();
+        status.textContent = 'Esperando lecturas del sensor. Verifica los permisos y la compatibilidad.';
       }, 150);
     } catch (error) {
       if (run === controller) deactivate(error.message);

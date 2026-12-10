@@ -10,9 +10,9 @@ function icons(root) {
 }
 
 const loaders = {
-  vision: () => import('../gestos/camera-panel.js?v=diana-final-20261210'),
-  sensor: () => import('../giroscopio/sensor-panel.js?v=diana-validacion-fisica-20261210'),
-  voice: () => import('../voz/voice-panel.js?v=diana-final-20261210'),
+  vision: () => import('../gestos/camera-panel.js?v=diana-presentacion-20261210'),
+  sensor: () => import('../giroscopio/sensor-panel.js?v=diana-presentacion-20261210'),
+  voice: () => import('../voz/voice-panel.js?v=diana-presentacion-20261210'),
 };
 
 const movementButtons = {
@@ -67,7 +67,7 @@ export async function mountPractice(method, host, bridge) {
     function release() {
       if (pointer === undefined && keyboard === undefined) return;
       pointer = keyboard = undefined;
-      bridge.stop();
+      if (!bridge.isVirtual()) bridge.stop();
     }
     element.addEventListener('pointerdown', event => {
       if (event.button !== 0 || pointer !== undefined || keyboard !== undefined || !bridge.dispatch(key)) return;
