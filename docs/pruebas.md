@@ -75,3 +75,9 @@ Estados actualizados para la recuperación visual y la instalación operativa de
 El acceso se capturó en [escritorio](evidencias/acceso-escritorio.png), [tablet](evidencias/acceso-tablet.png) y [teléfono](evidencias/acceso-telefono.png). El catálogo en [escritorio](evidencias/catalogo-escritorio.png), [tablet](evidencias/catalogo-tablet.png) y [teléfono](evidencias/catalogo-telefono.png) muestra la indisponibilidad real del origen al repetir la prueba.
 
 Después de recuperar EC2, la interfaz volvió a cargar los datos reales de AWS. Las nuevas capturas conservan la exhibición y muestran el estado de la prueba física en [escritorio](evidencias/catalogo-en-linea/catalogo-escritorio.png), [tablet](evidencias/catalogo-en-linea/catalogo-tablet.png) y [teléfono](evidencias/catalogo-en-linea/catalogo-telefono.png).
+
+## Aceptación funcional del prototipo físico
+
+Los 200 ms son el límite nominal programado en Timer1. La medición instrumental del contacto fue un criterio adicional de desarrollo y la operadora confirma que no es un requisito académico. Los ocho ACK reales y la observación de los optoacopladores respaldan la selección individual de canales, sin cuantificar la duración del cierre.
+
+La comprobación supervisada empieza con la batería de la excavadora retirada: Encendido, ARM SESSION, DETENER, Apagado y rechazo de órdenes sin una sesión válida. Para la prueba con batería, usar una superficie plana despejada, con observación directa y capacidad presencial de interrumpir la alimentación. Probar un movimiento breve cada vez; comprobar retorno a reposo y la correspondencia entre movimiento observado, ACK, gemelo e historial. Parar si el movimiento persiste, se activa otra función o se pierde supervisión. La demostración funcional no certifica la duración eléctrica, el estado de los contactos antes de inicializar GPIO ni la posición mecánica. D7/D8 quedan fuera hasta confirmar sus señales.
