@@ -9,13 +9,14 @@ export function createOperationSession({
   let operationId;
   let deadline = 0;
   let timer;
+  let expiryTimer;
   let generation = 0;
 
   function valid() {
     return Boolean(
       operationId &&
       socket?.isReady() &&
-      !document.hidden &&
+      !document.hidden && document.hasFocus() &&
       performance.now() < deadline
     );
   }
@@ -23,7 +24,8 @@ export function createOperationSession({
   function clear() {
     generation++;
     clearTimeout(timer);
-    timer = undefined;
+    clearTimeout(expiryTimer);
+    timer = expiryTimer = undefined;
     operationId = undefined;
     deadline = 0;
     socket = undefined;
@@ -45,9 +47,18 @@ export function createOperationSession({
     }
   }
 
-  function expire() {
-    clear();
-    onExpired();
+  function expire(reason) {
+    void revoke();
+    onExpired(reason);
+  }
+
+  function scheduleRenewal(current, started, duration) {
+    deadline = started + duration;
+    clearTimeout(expiryTimer);
+    expiryTimer = setTimeout(() => {
+      if (current === generation) expire('Caducó la autorización local del panel.');
+    }, Math.max(0, deadline - performance.now()));
+    timer = setTimeout(() => { void renew(current); }, 1000);
   }
 
   async function renew(current) {
@@ -55,7 +66,7 @@ export function createOperationSession({
     if (current !== generation) return;
 
     if (!valid()) {
-      expire();
+      expire('El panel perdió la autorización o el foco.');
       return;
     }
 
@@ -79,19 +90,13 @@ export function createOperationSession({
         throw new Error('Renovacion invalida');
       }
 
-      deadline = started + response.caducidad_ms;
-
-      if (!valid()) {
-        expire();
+      if (!valid() || performance.now() >= started + response.caducidad_ms) {
+        expire('La renovación llegó después de la caducidad.');
         return;
       }
-
-      timer = setTimeout(() => {
-        void renew(current);
-      }, 1000);
-
-    } catch {
-      if (current === generation) expire();
+      scheduleRenewal(current, started, response.caducidad_ms);
+    } catch (error) {
+      if (current === generation) expire('Renovación WSS rechazada: ' + error.message);
     }
   }
 
@@ -106,7 +111,7 @@ export function createOperationSession({
 
     try {
 
-      if (!socket?.isReady() || document.hidden) {
+      if (!socket?.isReady() || document.hidden || !document.hasFocus()) {
         throw new Error('Canal de control no disponible');
       }
 
@@ -135,7 +140,7 @@ export function createOperationSession({
         current === generation &&
         performance.now() < limit &&
         socket?.isReady() &&
-        !document.hidden
+        !document.hidden && document.hasFocus()
       ) {
 
         const state = await socket.operationStatus(csrf);
@@ -167,15 +172,11 @@ export function createOperationSession({
           }
 
           operationId = confirmed.operation_id;
-          deadline = renewalStarted + confirmed.caducidad_ms;
+          scheduleRenewal(current, renewalStarted, confirmed.caducidad_ms);
 
           if (!valid()) {
             throw new Error('Autorizacion vencida');
           }
-
-          timer = setTimeout(() => {
-            void renew(current);
-          }, 1000);
 
           return true;
         }

@@ -1,5 +1,5 @@
 import { mountDashboard } from './administracion/dashboard.js';
-import { createOperationSession } from './core/operation-session.js?v=diana-validacion-fisica-20261210';
+import { createOperationSession } from './core/operation-session.js?v=diana-sesion-20261211';
 import { readableCommand, readableDate } from './monitoreo/format.js';
 import { api } from './core/api-client.js?v=diana-historial-20261210';
 import { operationOrigin } from './core/config.js?v=diana-historial-20261210';
@@ -57,12 +57,11 @@ let controlRetryTimer;
 let controlRetryAttempts = 0;
 let armed = false;
 let arming = false;
+let armAttempt = 0;
+let lastSafetyStop;
 
 const operationSession = createOperationSession({
-  onExpired: () => {
-    void emergencyStop();
-    notice('Autorización vencida. Control deshabilitado.');
-  },
+  onExpired: reason => { void emergencyStop(reason); },
 });
 let deviceReady = false;
 let presenceRevision = 0;
@@ -161,7 +160,7 @@ function eligible() {
 
 function ready() {
   return !preview && !virtualMode && !bank.inProgress() && hasVerifiedSafetyContract(releaseConfiguration) && eligible() && deviceReady && channel?.isReady() && commands.has(9) &&
-    typeof user.csrf === 'string' && Boolean(user.csrf) && !document.hidden;
+    typeof user.csrf === 'string' && Boolean(user.csrf) && !document.hidden && document.hasFocus();
 }
 
 function stopAvailable() {
@@ -188,7 +187,7 @@ function refreshControls() {
   else if (selected && deviceReady && !channel?.isReady()) blockers.push('Canal de control sin conexión');
   notice(virtualMode || preview ? 'Simulación local · solo gemelo digital.' :
     user?.rol === 'ADMINISTRADOR' ? 'Administración: la operación física requiere iniciar sesión como operador asignado.' :
-    armed ? 'Control habilitado.' : blockers.length ? blockers.join(' · ') + '.' : 'Control desarmado.');
+    armed ? 'Control habilitado.' : blockers.length ? blockers.join(' · ') + '.' : lastSafetyStop ?? 'Control desarmado.');
   $('virtual-mode').disabled = transition || armed || arming || Boolean(stopOrder || activeOrder || demoRun) ||
     physicalNeedsStop || bank.inProgress();
   $('virtual-mode').setAttribute('aria-pressed', String(virtualMode));
@@ -205,6 +204,7 @@ function refreshControls() {
 }
 
 function disarm() {
+  armAttempt += 1;
   interruptDemo();
   armed = false;
   arming = false;
@@ -647,7 +647,11 @@ function requestStop(force = true, modality) {
   return issueStop(force, modality);
 }
 
-function emergencyStop() {
+function emergencyStop(reason) {
+  if (reason && (armed || arming)) {
+    lastSafetyStop = reason;
+    console.info('[Vehículo IoT] Desarmado:', reason);
+  }
   const result = requestStop(armed || arming);
   disarm();
   return result;
@@ -1002,6 +1006,8 @@ $('arm').addEventListener('click', async () => {
     return new Promise(resolve => {
       releaseLock = resolve;
       arming = true;
+      const attempt = ++armAttempt;
+      lastSafetyStop = undefined;
 
       const socket = channel;
       const csrf = user.csrf;
@@ -1014,23 +1020,27 @@ $('arm').addEventListener('click', async () => {
 
           const stopped = await requestStop(true);
 
+          if (attempt !== armAttempt) return;
           if (!stopped || !arming ||
               current !== connectionEpoch ||
               socket !== channel || !ready()) {
             throw new Error('No se confirmó la parada inicial.');
           }
 
-          const authorized = await operationSession.start(
-            socket,
-            csrf,
-            message => notice(message)
-          );
+          let authorizationError;
+          const authorized = await operationSession.start(socket, csrf, message => {
+            if (attempt !== armAttempt) return;
+            authorizationError = message;
+            notice(message);
+          });
+
+          if (attempt !== armAttempt) return;
 
           if (!authorized || !arming ||
               current !== connectionEpoch ||
               socket !== channel || !ready() ||
               !operationSession.valid()) {
-            throw new Error('Autorización no completada.');
+            throw new Error(authorizationError || 'Autorización no completada.');
           }
 
           arming = false;
@@ -1041,6 +1051,8 @@ $('arm').addEventListener('click', async () => {
           notice('Control autorizado temporalmente.');
 
         } catch (error) {
+          if (attempt !== armAttempt) return;
+          lastSafetyStop = error.message;
           disarm();
           notice(error.message);
         }
@@ -1126,23 +1138,24 @@ $('logout').addEventListener('click', async () => {
   }
 });
 
-function suspend() {
+function suspend(reason) {
   if (virtualMode || preview) {
     cancelDemoPreview();
     stopVirtual();
-  } else void emergencyStop();
+  } else void emergencyStop(reason);
   deactivateMethod();
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) suspend();
+  if (document.hidden) suspend("Control desarmado: la pestaña quedó oculta.");
   else void verifyAccess().then(allowed => { if (allowed) void refreshMonitor(); });
 });
 window.addEventListener('blur', () => {
-  if (armed || preview || virtualMode) suspend();
+  if (armed || arming || preview || virtualMode) suspend('Control desarmado: el panel perdió el foco.');
 });
-window.addEventListener('offline', suspend);
+window.addEventListener('focus', refreshControls);
+window.addEventListener('offline', () => suspend('Control desarmado: se perdió la conexión a Internet.'));
 window.addEventListener('pagehide', event => {
-  suspend();
+  suspend('Control desarmado: se abandonó la página.');
   if (event.persisted) return;
   closeMonitoring();
   twin?.dispose();
