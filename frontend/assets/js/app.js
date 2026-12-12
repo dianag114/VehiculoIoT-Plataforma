@@ -1392,4 +1392,5 @@ if (operationOrigin) {
     }
   }).catch(() => {});
 }
-globalThis.lucide?.createIcons();
+if (globalThis.lucide) globalThis.lucide.createIcons();
+else $('icons-script').addEventListener('load', () => globalThis.lucide?.createIcons(), { once: true });
