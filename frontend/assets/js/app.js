@@ -1084,9 +1084,21 @@ $('stop').addEventListener('click', () => {
   }
   void stopDeviceFromPanel();
 });
-$('virtual-mode').addEventListener('click', () => {
+$('virtual-mode').addEventListener('click', async () => {
   if ($('virtual-mode').disabled) return;
-  setVirtualMode(!virtualMode);
+  if (!virtualMode || user?.rol !== 'USUARIO') {
+    setVirtualMode(!virtualMode);
+    return;
+  }
+  const current = epoch;
+  const configuration = await api.mode().catch(() => null);
+  if (lockedSession || current !== epoch || !virtualMode || $('virtual-mode').disabled) return;
+  if (configuration) {
+    releaseConfiguration = configuration;
+    serverAllowsReal = configuration.modo === 'wss';
+  }
+  setVirtualMode(false);
+  if (eligible() && !channel?.isReady()) void connectControl();
 });
 
 function setVirtualMode(enabled) {
