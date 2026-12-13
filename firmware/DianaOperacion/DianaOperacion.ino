@@ -253,28 +253,26 @@ bool validNonce(JsonString value) {
   return true;
 }
 
-bool receiveChallenge(JsonObjectConst reply) {
-  const JsonString challenge =
-      reply["challenge"].as<JsonString>();
+bool receiveChallenge(JsonObjectConst reply, bool &announce) {
+  announce = false;
+  const JsonString challenge = reply["challenge"].as<JsonString>();
+  const uint32_t duration = reply["caducidad_ms"] | 0;
+  const uint32_t now = millis();
 
-  if (!stopConfirmed || armed ||
-      sessionRequested ||
-      !validNonce(challenge) ||
-      !reply["caducidad_ms"].is<uint32_t>()) {
-    return false;
+  if (!stopConfirmed || armed || !validNonce(challenge) ||
+      !reply["caducidad_ms"].is<uint32_t>() || !duration || duration > 15000) return false;
+
+  if (pendingChallenge[0] && strcmp(pendingChallenge, challenge.c_str()) == 0) {
+    // Una respuesta a un sondeo anterior puede llegar justo después del consentimiento local.
+    // Conservar la decisión y mantener la caducidad original.
+    return !deadlineReached(now, challengeDeadline);
   }
-
-  const uint32_t duration =
-      reply["caducidad_ms"].as<uint32_t>();
-
-  if (duration == 0 || duration > 15000) {
-    return false;
-  }
+  if (sessionRequested || operationId[0]) return false;
 
   memcpy(pendingChallenge, challenge.c_str(), 32);
   pendingChallenge[32] = '\0';
-  challengeDeadline = millis() + duration;
-
+  challengeDeadline = now + duration;
+  announce = true;
   return true;
 }
 
@@ -503,11 +501,12 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
   } else if (phase == Phase::AwaitOrder && kind == "operacion_desafio") {
     metrics.recordResponse(receivedAt - pollSentAt);
 
-    if (receiveChallenge(reply)) {
-      Serial.println(F("Solicitud recibida. Escribe ARM SESSION."));
-    } else {
+    bool announce = false;
+    if (!receiveChallenge(reply, announce)) {
       revokeLocalSession();
       Serial.println(F("Solicitud de operacion rechazada."));
+    } else if (announce) {
+      Serial.println(F("Solicitud recibida. Escribe ARM SESSION."));
     }
 
     phase = Phase::Idle;
@@ -704,12 +703,12 @@ void readConsole() {
   static bool overflow = false;
   for (uint8_t count = 0; count < sizeof(line) && Serial.available(); ++count) {
     const char c = static_cast<char>(Serial.read());
-    if (c == '\r') continue;
-    if (c != '\n') {
+    if (c != '\r' && c != '\n') {
       if (length + 1 < sizeof(line)) line[length++] = c;
       else overflow = true;
       continue;
     }
+    if (!length && !overflow) continue;  // La segunda mitad de CRLF queda vacía.
     line[length] = '\0';
     if (!overflow && strcmp(line, "STOP") == 0) {
       const bool wasPulsing = phase == Phase::Pulsing;
