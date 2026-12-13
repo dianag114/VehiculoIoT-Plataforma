@@ -1,4 +1,4 @@
-import { startVision } from './vision-input.js?v=diana-cabina-fisica-20261210';
+import { startVision } from './vision-input.js?v=diana-accesorios-20261212';
 import { sensitivity } from './gesture-config.js';
 
 export function mount(root, bridge) {
@@ -7,7 +7,6 @@ export function mount(root, bridge) {
   const close = $('close-camera');
   const calibrate = $('capture-neutral');
   const framing = $('calibrate');
-  const accessoryMode = $('accessory-gestures');
   const video = $('camera-video');
   const canvas = $('camera-overlay');
   const status = $('tracking-status');
@@ -28,11 +27,6 @@ export function mount(root, bridge) {
     $('calibration-status').textContent = 'Postura sin calibrar';
     status.textContent = 'Detección inactiva';
   }
-
-  accessoryMode.addEventListener('change', () => {
-    bridge.stop();
-    calibrationRequested = true;
-  });
 
   function stop() {
     bridge.stop();
@@ -82,7 +76,6 @@ export function mount(root, bridge) {
         options: () => ({
           virtual: bridge.isVirtual(),
           physicalCabin: bridge.hasCabinMapping(),
-          accessories: accessoryMode.checked,
           mode: $('control-mode').value,
           sensitivity: sensitivity[$('sensitivity').value],
           recalibrate: calibrationRequested,
@@ -110,8 +103,5 @@ export function mount(root, bridge) {
       status.textContent = 'Detector activo';
     } catch (reason) { fail(reason); }
   });
-  return { deactivate, update() {
-    accessoryMode.disabled = !bridge.isVirtual();
-    if (accessoryMode.disabled) accessoryMode.checked = false;
-  } };
+  return { deactivate };
 }

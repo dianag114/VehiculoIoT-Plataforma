@@ -198,11 +198,16 @@ export function mountResources({ selected, user, refresh, onDenied, preview, can
           }
         }));
         const compatible = steps.some(step => step.code !== 9) && steps.every((step, index) =>
-          step.code === 9 ? index === steps.length - 1 : step.duration === 200);
+          step.code === 9 ? index === steps.length - 1 : step.duration > 0);
         if (compatible && canPrepareOperation()) {
+          const physicalSteps = steps.map(step => step.code === 9 ? step : { ...step, duration: 200 });
+          const note = document.createElement('p');
+          note.className = 'muted';
+          note.textContent = 'En operación física cada movimiento ejecuta un pulso de 200 ms. Se conservan las pausas.';
+          controls.push(note);
           controls.push(button('Seleccionar para operación física', () => {
             if (generation !== loaded || selected() !== unit) return;
-            if (!prepareOperation(demo.nombre, unit.id_vehiculo, steps)) {
+            if (!prepareOperation(demo.nombre, unit.id_vehiculo, physicalSteps)) {
               $('demo-result').textContent = 'La unidad requiere un canal habilitado para operación física.';
             }
           }));

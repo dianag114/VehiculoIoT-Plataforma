@@ -46,6 +46,8 @@ export function mount(root, bridge) {
       $('control-message').textContent = result
         ? 'Diagnóstico por texto. No se enviará ninguna orden.'
         : 'Espera una instrucción válida.';
+    } else if (typeof result.code === 'string' && !bridge.isVirtual()) {
+      $('control-message').textContent = 'Accesorio reconocido. Pendiente de verificar la salida física.';
     } else if (result.code === 9 && spoken) {
       const accepted = bridge.dispatch(result.key);
       $('control-message').textContent = accepted

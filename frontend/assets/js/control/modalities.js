@@ -3,16 +3,16 @@ import { commandKeys, labels } from './command-catalog.js';
 
 const views = { manual: 'control', vision: 'gestos', sensor: 'giroscopio', voice: 'voz' };
 const assets = new URL('../../', import.meta.url);
-const release = '?v=diana-monitor-20261210';
+const release = '?v=diana-accesorios-20261212';
 
 function icons(root) {
   globalThis.lucide?.createIcons({ root, attrs: { 'aria-hidden': 'true' } });
 }
 
 const loaders = {
-  vision: () => import('../gestos/camera-panel.js?v=diana-cabina-fisica-20261210'),
+  vision: () => import('../gestos/camera-panel.js?v=diana-accesorios-20261212'),
   sensor: () => import('../giroscopio/sensor-panel.js?v=diana-cabina-20261210'),
-  voice: () => import('../voz/voice-panel.js?v=diana-monitor-20261210'),
+  voice: () => import('../voz/voice-panel.js?v=diana-accesorios-20261212'),
 };
 
 const movementButtons = {
@@ -23,9 +23,13 @@ const movementButtons = {
 
 function mountAccessories(root, bridge) {
   const group = document.createElement('fieldset');
+  group.className = 'mt-3';
   const legend = document.createElement('legend');
+  legend.className = 'h6 text-uppercase';
+  const grid = document.createElement('div');
+  grid.className = 'button-grid';
   legend.textContent = 'Accesorios';
-  group.append(legend);
+  group.append(legend, grid);
   const controls = ['luz', 'sonido'].map((key, index) => {
     const button = document.createElement('button');
     button.type = 'button';
@@ -35,16 +39,21 @@ function mountAccessories(root, bridge) {
       const state = bridge.accessoryState();
       if (state) bridge.dispatch((state[key] ? 'apagar ' : 'encender ') + key);
     });
-    group.append(button);
-    return { key, button, label: index === 0 ? 'Luz' : 'Música' };
+    const icon = document.createElement('i');
+    icon.dataset.lucide = index === 0 ? 'lightbulb' : 'music';
+    const text = document.createElement('span');
+    button.append(icon, text);
+    grid.append(button);
+    return { key, button, text, label: index === 0 ? 'Luz' : 'Música' };
   });
-  root.append(group);
+  root.getElementById('motion-buttons').after(group);
   return () => {
     const state = bridge.accessoryState();
-    for (const { key, button, label } of controls) {
+    for (const { key, button, text, label } of controls) {
       button.disabled = !state || !bridge.canPropose('encender ' + key);
-      button.setAttribute('aria-pressed', String(Boolean(state?.[key])));
-      button.textContent = label + (state ? (state[key] ? ' · encendida' : ' · apagada') : ' · sin verificación física');
+      if (state) button.setAttribute('aria-pressed', String(state[key]));
+      else button.removeAttribute('aria-pressed');
+      text.textContent = label + (state ? (state[key] ? ' · encendida' : ' · apagada') : ' · pendiente de verificar');
     }
   };
 }
@@ -64,11 +73,10 @@ export async function mountPractice(method, host, bridge) {
     root.append(link);
   }
   root.append(template.content);
-  const refreshAccessories = mountAccessories(root, bridge);
   if (module) {
     const panel = module.mount(root, bridge);
     icons(root);
-    return { ...panel, update(telemetry) { panel.update?.(telemetry); refreshAccessories(); } };
+    return panel;
   }
   root.getElementById('open-demos')?.addEventListener('click', bridge.openDemos);
   const stick = root.getElementById('joystick');
@@ -116,6 +124,7 @@ export async function mountPractice(method, host, bridge) {
     return { key, element };
   });
   root.getElementById('motion-buttons').replaceChildren(...buttons.map(({ element }) => element));
+  const refreshAccessories = mountAccessories(root, bridge);
 
   icons(root);
   return {
