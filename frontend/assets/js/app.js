@@ -7,7 +7,7 @@ import { hasVerifiedSafetyContract } from './core/physical-release.js?v=diana-st
 import { monitorChannel, controlChannel } from './core/ws-client.js?v=diana-historial-20261210';
 import { mountBank } from './core/bank.js?v=diana-final-20261210';
 import { commandKeys, labels, virtualVoiceCodes, virtualCabinLabels } from './control/command-catalog.js?v=diana-sensores-20261210';
-import { mountPractice } from './control/modalities.js?v=diana-accesorios-20261212';
+import { mountPractice } from './control/modalities.js?v=diana-control-20261213';
 import { mountResources } from './administracion/resources.js?v=diana-accesorios-20261212';
 import { mountLogin } from './auth/login.js';
 import { mountNavigation } from './core/router.js?v=diana-controles-20261210';
@@ -43,8 +43,6 @@ let checkingAccess = false;
 let refreshing;
 let refreshQueued = false;
 let historicId = null;
-let livePhysicalHistory = false;
-const confirmedExecutions = new Set();
 const physicalReplays = [];
 let replayTimer;
 const virtualAccessories = { luz: false, sonido: false };
@@ -240,7 +238,7 @@ function stopPhysicalReplay() {
 }
 
 function nextPhysicalReplay(generation) {
-  if (generation !== epoch || virtualMode || preview || !deviceReady || !physicalReplays.length) {
+  if (generation !== epoch || virtualMode || preview || !physicalReplays.length) {
     stopPhysicalReplay();
     return;
   }
@@ -248,13 +246,8 @@ function nextPhysicalReplay(generation) {
   replayTimer = setTimeout(() => nextPhysicalReplay(generation), physicalPulseMs);
 }
 
-function applyPhysicalAck(id, code, baseline = false) {
-  code = Number(code);
-  if (typeof id !== 'string' || !labels[code] || code === 9 || confirmedExecutions.has(id)) return;
-  confirmedExecutions.add(id);
-  if (confirmedExecutions.size > 40) confirmedExecutions.delete(confirmedExecutions.values().next().value);
-  if (baseline || virtualMode || preview) return;
-  if (!deviceReady) return;
+function replayConfirmedMotion(code) {
+  if (!labels[code] || code === 9 || virtualMode || preview) return;
   const generation = epoch;
   physicalReplays.push(displayedPhysicalCode(code));
   if (replayTimer !== undefined) return;
@@ -271,9 +264,7 @@ function applyPhysicalAck(id, code, baseline = false) {
 }
 
 function closeMonitoring() {
-  livePhysicalHistory = false;
   stopPhysicalReplay();
-  confirmedExecutions.clear();
   clearTimeout(reconnectTimer);
   clearInterval(monitorTimer);
   closeMonitor?.();
@@ -366,16 +357,19 @@ async function verifyUnits() {
   }
 }
 
-function renderLivePhysicalHistory(entries) {
-  const states = { ACEPTADO: 'Aceptado', ENVIADO: 'Enviado al ESP8266', CONFIRMADO: 'Confirmado' };
-  rows('history', entries.slice(-10).reverse().map(item => ({
+function isDeviceAck(item) {
+  return item.origen === 'ESP8266_ACK' || item.origen?.startsWith('ESP8266_ACK:');
+}
+
+function renderPhysicalHistory(history) {
+  rows('history', history.slice(0, 10).map(item => ({
     comando: readableCommand(physicalLabel(Number(item.codigo)) ?? item.comando),
-    modalidad: modalityNames[item.modalidad] ?? '—',
-    fecha_hora: readableDate(item.actualizado),
-    estado: states[item.estado] ?? readableCommand(item.estado),
-    confirmacion: item.confirmado === true ? 'ESP8266 · ACK' : 'Pendiente',
+    modalidad: modalityNames[item.modalidad ?? item.origen.split(':')[1]] ?? '—',
+    fecha_hora: readableDate(item.fecha_hora_utc ?? item.fecha_hora),
+    estado: 'Confirmado',
+    confirmacion: 'ESP8266 · ACK',
   })), ['comando', 'modalidad', 'fecha_hora', 'estado', 'confirmacion']);
-  $('empty').textContent = entries.length ? '' : 'Sin movimientos físicos registrados';
+  $('empty').textContent = history.length ? '' : 'Sin movimientos físicos confirmados';
 }
 
 async function refreshMonitor(generation = epoch) {
@@ -388,30 +382,32 @@ async function refreshMonitor(generation = epoch) {
   const id = selected.id_vehiculo;
   const requestedPresence = presenceRevision;
   try {
-    const [state, history] = await Promise.all([api.state(id), api.history(id)]);
+    const [stateResult, historyResult] = await Promise.allSettled([api.state(id), api.history(id)]);
     if (generation !== epoch) return;
-    if (requestedPresence === presenceRevision) applyDevicePresence(state.conectado);
-    $('updated').textContent = readableDate(state.fecha_actualizacion);
-    if (!livePhysicalHistory) {
-      rows('history', history.filter(item => item.origen === 'ESP8266_ACK').slice(0, 10).map(item => ({
-        comando: readableCommand(virtualCabinLabels[displayedPhysicalCode(Number(item.codigo))] ?? item.comando),
-        modalidad: modalityNames[item.modalidad] ?? '—',
-        fecha_hora: readableDate(item.fecha_hora_utc ?? item.fecha_hora),
-        estado: 'Confirmado',
-        confirmacion: 'ESP8266 · ACK',
-      })), ['comando', 'modalidad', 'fecha_hora', 'estado', 'confirmacion']);
-      $('empty').textContent = history.some(item => item.origen === 'ESP8266_ACK') ? '' : 'Sin movimientos físicos confirmados';
+    if (requestedPresence === presenceRevision) {
+      applyDevicePresence(stateResult.status === 'fulfilled' ? stateResult.value.conectado : null);
     }
-    const acknowledgments = history
-      .filter(item => item.origen === 'ESP8266_ACK' && Number.isSafeInteger(Number(item.id_historial)))
-      .sort((a, b) => Number(a.id_historial) - Number(b.id_historial));
-    const latest = acknowledgments.at(-1);
+    if (stateResult.status === 'fulfilled') {
+      $('updated').textContent = readableDate(stateResult.value.fecha_actualizacion);
+    } else if ([401, 403].includes(stateResult.reason.status)) {
+      throw stateResult.reason;
+    }
+    if (historyResult.status === 'rejected') throw historyResult.reason;
+    const history = historyResult.value;
+    const acknowledgments = history.filter(item =>
+      isDeviceAck(item) && Number.isSafeInteger(Number(item.id_historial))
+    ).sort((a, b) => Number(b.id_historial) - Number(a.id_historial));
+    renderPhysicalHistory(acknowledgments);
+    const latest = acknowledgments[0];
     if (latest) {
       const confirmedLabel = physicalLabel(Number(latest.codigo)) ?? latest.comando;
       update({ confirmed: confirmedLabel });
       const id = Number(latest.id_historial);
       if (historicId !== null && id > historicId) {
         $('reported').textContent = confirmedLabel + ' · ESP8266_ACK';
+        for (const item of acknowledgments.slice().reverse()) {
+          if (Number(item.id_historial) > historicId) replayConfirmedMotion(Number(item.codigo));
+        }
       }
       historicId = Math.max(historicId ?? 0, id);
     } else if (historicId === null) {
@@ -420,8 +416,7 @@ async function refreshMonitor(generation = epoch) {
     refreshControls();
   } catch (error) {
     if (generation !== epoch) return;
-    if (requestedPresence === presenceRevision) applyDevicePresence(null);
-    $('empty').textContent = error.message;
+    if (!$('history').children.length) $('empty').textContent = error.message;
     if (error.status === 401) {
       expireSession();
       return;
@@ -462,28 +457,15 @@ function monitor(generation) {
         applyDevicePresence(event.conectado_wss);
         refreshControls();
       }
-      if (Array.isArray(event.ejecuciones)) {
-        livePhysicalHistory = true;
-        renderLivePhysicalHistory(event.ejecuciones);
-        for (const entry of event.ejecuciones) {
-          if (entry?.estado === 'CONFIRMADO' && entry.confirmado === true) {
-            applyPhysicalAck(entry.id, entry.codigo, event.tipo === 'conexion');
-          }
-        }
-        const latest = event.ejecuciones.at(-1);
-        const command = labels[latest?.codigo] && physicalLabel(latest.codigo);
-        if (command && !virtualMode && !armed && !arming && !activeOrder && !stopOrder) {
-          update({ requested: command, result: readableCommand(latest.estado) });
-        }
+      if (event.tipo === 'conexion' || event.tipo === 'historial_actualizado') {
+        void refreshMonitor(generation);
       }
-      if (event.tipo === 'conexion' || event.tipo === 'historial_actualizado') void refreshMonitor(generation);
       if (event.tipo === 'latido') update({ wss: 'Conectado' });
     }, state => {
       if (generation !== epoch) return;
       update({ wss: state });
       if (state === 'Conectado') delay = 1000;
       if (state === 'Desconectado') {
-        livePhysicalHistory = false;
         void refreshMonitor(generation);
         reconnectTimer = setTimeout(connect, delay);
         delay = Math.min(delay * 2, 15000);
@@ -599,7 +581,6 @@ async function sendPhysical(code, socket, commandId, csrf, bankStopId, modality)
     if (id && result.id === id && result.estado === 'CONFIRMADO' && result.confirmado === true) {
       if (stillCurrent()) {
         if (code === 9) bank.confirm(id);
-        else if (!bankStopId && deviceReady && armed && operationSession.valid()) applyPhysicalAck(id, code);
         void refreshMonitor();
       }
       return true;
@@ -917,8 +898,6 @@ function applyDevicePresence(connected) {
   if (!deviceReady) {
     bank.reset();
     if (!virtualMode && !preview) {
-      stopPhysicalReplay();
-      twin?.stop();
       mounted.get('voice')?.invalidate?.();
     }
     if (armed || arming) void emergencyStop();
@@ -977,12 +956,13 @@ $('arm').addEventListener('click', async () => {
   const current = connectionEpoch;
   if (!await verifyAccess() || current !== connectionEpoch || !ready() || transition) return;
   const id = selected.id_vehiculo;
+  const requestedPresence = presenceRevision;
   try {
     const [configuration, state] = await Promise.all([api.mode(), api.state(id)]);
     if (current !== connectionEpoch || transition) return;
     releaseConfiguration = configuration;
     serverAllowsReal = configuration?.modo === 'wss';
-    deviceReady = [1, '1', true].includes(state?.conectado);
+    if (requestedPresence === presenceRevision) applyDevicePresence(state?.conectado);
     refreshControls();
     if (!ready()) return;
   } catch (error) {

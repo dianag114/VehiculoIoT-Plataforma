@@ -93,6 +93,7 @@ export async function mountPractice(method, host, bridge) {
     element.type = 'button';
     element.className = 'button soft';
     element.dataset.command = key;
+    element.style.touchAction = 'none';
     const icon = document.createElement('i');
     const arrows = { forward: 'arrow-up', reverse: 'arrow-down', tracksLeft: 'arrow-left',
       tracksRight: 'arrow-right', raise: 'chevron-up', lower: 'chevron-down',
@@ -105,11 +106,14 @@ export async function mountPractice(method, host, bridge) {
       if (pointer === undefined && keyboard === undefined) return;
       pointer = keyboard = undefined;
       if (!bridge.isVirtual()) bridge.stop();
+      element.disabled = !bridge.canPropose(key);
     }
     element.addEventListener('pointerdown', event => {
-      if (event.button !== 0 || pointer !== undefined || keyboard !== undefined || !bridge.dispatch(key)) return;
+      if (event.button !== 0 || pointer !== undefined || keyboard !== undefined) return;
+      event.preventDefault();
       pointer = event.pointerId;
-      element.setPointerCapture(pointer);
+      if (bridge.dispatch(key)) element.setPointerCapture(pointer);
+      else pointer = undefined;
     });
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
       element.addEventListener(type, event => { if (event.pointerId === pointer) release(); });
@@ -117,11 +121,14 @@ export async function mountPractice(method, host, bridge) {
     element.addEventListener('keydown', event => {
       if (![' ', 'Enter'].includes(event.key)) return;
       event.preventDefault();
-      if (!event.repeat && pointer === undefined && keyboard === undefined && bridge.dispatch(key)) keyboard = event.key;
+      if (event.repeat || pointer !== undefined || keyboard !== undefined) return;
+      keyboard = event.key;
+      if (!bridge.dispatch(key)) keyboard = undefined;
     });
     element.addEventListener('keyup', event => { if (event.key === keyboard) release(); });
     element.addEventListener('blur', release);
-    return { key, element };
+    element.addEventListener('contextmenu', event => event.preventDefault());
+    return { key, element, holding: () => pointer !== undefined || keyboard !== undefined };
   });
   root.getElementById('motion-buttons').replaceChildren(...buttons.map(({ element }) => element));
   const refreshAccessories = mountAccessories(root, bridge);
@@ -131,8 +138,8 @@ export async function mountPractice(method, host, bridge) {
     deactivate() { joystick.reset(false); stickStatus.textContent = 'Neutral'; },
     update(telemetry) {
       refreshAccessories();
-      for (const { key, element } of buttons) {
-        element.disabled = !bridge.canPropose(key);
+      for (const { key, element, holding } of buttons) {
+        element.disabled = !holding() && !bridge.canPropose(key);
         const selected = telemetry?.requested === labels[commandKeys.manual[key]];
         element.classList.toggle('command-selected', selected);
       }
