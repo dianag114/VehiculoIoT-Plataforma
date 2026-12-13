@@ -900,7 +900,7 @@ void loop() {
       for (int i = 0; i < 2; ++i) {
         if (continuousMotorLimits[i]) capabilities.add(i + 1);
       }
-      nextPoll = now + 150;
+      if (sessionRequested) nextPoll = now + 150;
     }
 
     if (sessionRequested &&
