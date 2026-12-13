@@ -52,6 +52,7 @@ enum class Phase {
   OrderReady,
   Pulsing,
   AwaitReceipt,
+  DrainIdlePoll,
 };
 
 struct Order {
@@ -87,6 +88,7 @@ struct PollMetrics {
   uint32_t minMs;
   uint32_t maxMs;
   uint64_t totalMs;
+  uint32_t maxSendMs;
 
   void recordResponse(uint32_t elapsed) {
     if (responses == 0 || elapsed < minMs) minMs = elapsed;
@@ -128,6 +130,7 @@ uint32_t nextPoll = 0;
 uint32_t armDeadline = 0;
 uint32_t nextMetricsAt = 0;
 uint32_t pollTimeouts = 0;
+uint32_t recoveredIdlePolls = 0;
 uint32_t helloTimeouts = 0;
 uint32_t receiptTimeouts = 0;
 uint32_t reconnects = 0;
@@ -195,8 +198,21 @@ bool responseExpired(uint32_t now) {
   if (!deadlineReached(now, responseDeadline)) return false;
   switch (phase) {
     case Phase::AwaitHello: ++helloTimeouts; break;
-    case Phase::AwaitOrder: ++pollTimeouts; break;
+    case Phase::AwaitOrder:
+      ++pollTimeouts;
+      if (!armed && !sessionRequested && !continuous.active() &&
+          !deadlineReached(now, pollSentAt + HEARTBEAT_INTERVAL_MS + PONG_TIMEOUT_MS)) {
+        // Queda exactamente un sondeo pendiente. Solo se puede consumir sin_orden.
+        revokeLocalSession();
+        allOff();
+        stopConfirmed = false;
+        phase = Phase::DrainIdlePoll;
+        responseDeadline = pollSentAt + HEARTBEAT_INTERVAL_MS + PONG_TIMEOUT_MS;
+        return false;
+      }
+      break;
     case Phase::AwaitReceipt: ++receiptTimeouts; break;
+    case Phase::DrainIdlePoll: break;
     default: return false;
   }
   Serial.print(F("Fase: "));
@@ -224,7 +240,10 @@ void reportMetrics(uint32_t now) {
                 static_cast<unsigned>(receiptTimeouts), static_cast<unsigned>(reconnects),
                 static_cast<unsigned>(ESP.getFreeHeap()));
   if (WiFi.status() == WL_CONNECTED) {
-    Serial.printf("rssi_dbm=%ld\n", static_cast<long>(WiFi.RSSI()));
+    Serial.printf("rssi_dbm=%ld env_max_ms=%u reposo_recuperado=%u\n",
+                  static_cast<long>(WiFi.RSSI()),
+                  static_cast<unsigned>(metrics.maxSendMs),
+                  static_cast<unsigned>(recoveredIdlePolls));
   } else {
     Serial.println(F("rssi_dbm=sin_wifi"));
   }
@@ -493,6 +512,18 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
   const JsonObjectConst reply = document.as<JsonObjectConst>();
   const JsonString kind = reply["tipo"].as<JsonString>();
 
+  if (phase == Phase::DrainIdlePoll) {
+    if (kind != "sin_orden") {
+      failLink("TRAMA_TARDIA_DESCARTADA");
+      return;
+    }
+    ++recoveredIdlePolls;
+    metrics.recordResponse(receivedAt - pollSentAt);
+    nextPoll = receivedAt + POLL_INTERVAL_MS;
+    phase = Phase::Idle;
+    return;
+  }
+
   if (phase == Phase::AwaitHello && kind == "conexion" &&
       reply["id_vehiculo"].is<uint32_t>() && reply["id_vehiculo"].as<uint32_t>() == VEHICLE_ID) {
     nextPoll = millis();
@@ -584,17 +615,22 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
 }
 
 bool sendMessage(JsonDocument &document, Phase nextPhase) {
-  char message[320];
+  constexpr size_t payloadCapacity = 320;
+  char message[WEBSOCKETS_MAX_HEADER_SIZE + payloadCapacity];
   const size_t length = measureJson(document);
-  if (length >= sizeof(message)) return false;
-  serializeJson(document, message, sizeof(message));
+  if (length >= payloadCapacity) return false;
+  serializeJson(document, message + WEBSOCKETS_MAX_HEADER_SIZE, payloadCapacity);
   phase = nextPhase;
   const uint32_t started = millis();
   const bool poll = nextPhase == Phase::AwaitOrder;
   responseDeadline = started + (poll ? POLL_RESPONSE_TIMEOUT_MS : ACK_RECEIPT_TIMEOUT_MS);
   if (poll) pollSentAt = started;
-  if (!socketClient.sendTXT(message, length)) return false;
-  if (poll) ++metrics.requests;
+  if (!socketClient.sendTXT(message, length, true)) return false;
+  if (poll) {
+    ++metrics.requests;
+    const uint32_t sendMs = millis() - started;
+    if (sendMs > metrics.maxSendMs) metrics.maxSendMs = sendMs;
+  }
   return true;
 }
 
