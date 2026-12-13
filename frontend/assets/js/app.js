@@ -209,7 +209,6 @@ function disarm() {
   armed = false;
   arming = false;
   if (!virtualMode && !preview) {
-    twin?.stop();
     mounted.get('voice')?.invalidate?.();
   }
   void operationSession.revoke();
@@ -250,15 +249,11 @@ function nextPhysicalReplay(generation) {
 }
 
 function applyPhysicalAck(id, code, baseline = false) {
-  if (typeof id !== 'string' || !labels[code] || confirmedExecutions.has(id)) return;
+  code = Number(code);
+  if (typeof id !== 'string' || !labels[code] || code === 9 || confirmedExecutions.has(id)) return;
   confirmedExecutions.add(id);
   if (confirmedExecutions.size > 40) confirmedExecutions.delete(confirmedExecutions.values().next().value);
   if (baseline || virtualMode || preview) return;
-  if (code === 9) {
-    stopPhysicalReplay();
-    twin?.stop();
-    return;
-  }
   if (!deviceReady) return;
   const generation = epoch;
   physicalReplays.push(displayedPhysicalCode(code));
@@ -417,7 +412,6 @@ async function refreshMonitor(generation = epoch) {
       const id = Number(latest.id_historial);
       if (historicId !== null && id > historicId) {
         $('reported').textContent = confirmedLabel + ' · ESP8266_ACK';
-        if (Number(latest.codigo) === 9 && !virtualMode && !preview) twin?.stop();
       }
       historicId = Math.max(historicId ?? 0, id);
     } else if (historicId === null) {
@@ -620,7 +614,9 @@ async function sendPhysical(code, socket, commandId, csrf, bankStopId, modality)
 function issueStop(force = false, modality) {
   interruptDemo();
   cancelDemoPreview();
-  twin?.stop();
+  // El gemelo físico solo reproduce pulsos ya ejecutados y confirmados.
+  // DETENER corta el hardware sin borrar una confirmación que acaba de llegar.
+  if (virtualMode) twin?.stop();
   clearTimeout(physicalDeadline);
   if (stopOrder) return stopOrder;
   if ((!physicalNeedsStop && !force) || !stopAvailable()) return Promise.resolve(false);
