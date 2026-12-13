@@ -1,7 +1,7 @@
 import { SensorManager } from './sensor-manager.js?v=diana-sensores-20261210';
-import { calibrate, orientation, calibrateCabin, cabinOrientation } from './orientation-engine.js?v=diana-historial-20261210';
+import { calibrate, orientation, calibrateCabin, cabinOrientation, calibrateFlat, flatOrientation } from './orientation-engine.js?v=diana-posturas';
 import { bucketSample, calibrateBucket, ShakeEngine } from './shake-engine.js';
-import { settings } from './config.js';
+import { settings } from './config.js?v=diana-posturas';
 import { commandKeys, labels } from '../control/command-catalog.js';
 
 export function mount(host, bridge) {
@@ -109,7 +109,7 @@ export function mount(host, bridge) {
     const calibration = [];
     const motionFrames = [];
     let shake = new ShakeEngine();
-    let neutral, filtered, sample, bucketReference;
+    let neutral, filtered, sample, bucketReference, latestMotion;
     let candidate = 'stop';
     let active = 'stop';
     let candidateSince = 0;
@@ -130,7 +130,7 @@ export function mount(host, bridge) {
     function showCommand(key) {
       const cabin = { cabinLeft: 'GIRAR CABINA IZQUIERDA', cabinRight: 'GIRAR CABINA DERECHA' };
       const trackTurn = mode.value === 'drive' && (key === 'left' || key === 'right');
-      if (trackTurn && !bridge.isVirtual() && bridge.hasCabinMapping()) {
+      if (trackTurn && !bridge.isVirtual()) {
         gesture.textContent = 'Giro de orugas disponible en el gemelo';
         return;
       }
@@ -177,19 +177,23 @@ export function mount(host, bridge) {
       if (!neutral) {
         calibration.push(reading);
         while (reading.time - calibration[0].time > 650) calibration.shift();
-        neutral = mode.value === 'cabin' ? calibrateCabin(calibration) : calibrate(calibration);
+        neutral = calibrateFlat(calibration) ??
+          (mode.value === 'cabin' ? calibrateCabin(calibration) : calibrate(calibration));
         if (neutral) {
           if (mode.value === 'cabin') neutral.threshold = bridge.isVirtual() ? 7 : Math.min(neutral.threshold, settings.yawThreshold);
           calibrationStatus.textContent = 'Sensores calibrados';
         }
         return;
       }
-      const result = mode.value === 'cabin'
-        ? cabinOrientation(reading, neutral, filtered, active)
-        : orientation(reading, neutral, filtered, active, true, bridge.isVirtual());
+      const result = neutral.angles
+        ? flatOrientation(reading, neutral, filtered, active, mode.value, latestMotion)
+        : mode.value === 'cabin'
+          ? cabinOrientation(reading, neutral, filtered, active)
+          : orientation(reading, neutral, filtered, active, true, bridge.isVirtual());
       filtered = result.filtered;
       if (active !== 'up' && active !== 'down') propose(result.key, reading.time);
     }, motion => {
+      latestMotion = motion;
       for (const axis of ['x', 'y', 'z']) {
         showReading(axis, motion.linear?.[axis], ' m/s²');
         showReading('g' + axis, motion.gravity?.[axis], ' m/s²');

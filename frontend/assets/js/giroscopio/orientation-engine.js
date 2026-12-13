@@ -1,4 +1,4 @@
-import {settings} from "./config.js";
+import {settings} from "./config.js?v=diana-posturas";
 
 const radians = Math.PI / 180;
 export const wrap = degrees => ((degrees + 180) % 360 + 360) % 360 - 180;
@@ -16,6 +16,75 @@ function screenUp(sample) {
   const cosine = Math.cos(angle);
   const sine = Math.sin(angle);
   return {x: up.x * cosine + up.y * sine, y: up.y * cosine - up.x * sine, z: up.z};
+}
+
+const postureProfiles = [
+  {key: "stop", beta: 3.6, gamma: -1.5, gravity: [0.2, 0.6, 9.8]},
+  {key: "forward", beta: -15, gamma: -2, gravity: [-0.2, -3, 9.8]},
+  {key: "reverse", beta: 50, gamma: -2, gravity: [0.5, 7.1, 6]},
+  {key: "left", beta: 40, gamma: -28, gravity: [2.8, 6.7, 6.5]},
+  {key: "right", beta: 43, gamma: 25, gravity: [-2.3, 6.7, 6.5]},
+  {key: "cabinLeft", beta: -0.5, gamma: -75, gravity: [9.5, -0.2, 2.2]},
+  {key: "cabinRight", beta: 0.1, gamma: 76, gravity: [-9.6, -0.1, 2.2]}
+];
+
+function screenVector({x, y, z}, screenAngle = 0) {
+  const angle = screenAngle * radians;
+  return [x * Math.cos(angle) + y * Math.sin(angle),
+    y * Math.cos(angle) - x * Math.sin(angle), z];
+}
+
+function flatAngles(sample) {
+  const {x, y, z} = screenUp(sample);
+  if (z < 0) return null;
+  return [Math.atan2(y, Math.hypot(x, z)) / radians, Math.atan2(-x, z) / radians];
+}
+
+const referenceAngles = flatAngles(postureProfiles[0]);
+
+export function calibrateFlat(samples) {
+  if (samples.length < 5 || samples.at(-1).time - samples[0].time < 350) return null;
+  const readings = samples.map(flatAngles);
+  if (readings.some(value => !value || value.some(axis => Math.abs(axis) > 20))) return null;
+  const angles = referenceAngles.map((_, axis) => {
+    const values = readings.map(value => value[axis]);
+    if (Math.max(...values) - Math.min(...values) > 5) return null;
+    return values.reduce((sum, value) => sum + value, 0) / values.length;
+  });
+  return angles.includes(null) ? null : {angles};
+}
+
+export function flatOrientation(sample, neutral, previous, active, mode, motion) {
+  const pose = flatAngles(sample);
+  if (!pose) return {key: "conflict"};
+  const relative = pose.map((value, axis) => value - neutral.angles[axis]);
+  if (Math.hypot(...relative) <= settings.postureTolerance) {
+    return {filtered: relative, key: "stop"};
+  }
+  const filtered = relative.map((value, axis) =>
+    previous ? previous[axis] + 0.44 * (value - previous[axis]) : value
+  );
+  const freshMotion = motion && sample.time - motion.time <= settings.freshness;
+  if (freshMotion && motion.linear &&
+      Math.hypot(motion.linear.x, motion.linear.y, motion.linear.z) > settings.gravityTolerance) {
+    return {filtered, key: "conflict"};
+  }
+  const gravity = freshMotion && motion.gravity ? screenVector(motion.gravity, sample.screenAngle) : null;
+  const candidates = postureProfiles.slice(1).filter(profile => {
+    if (profile.key.startsWith("cabin") !== (mode === "cabin")) return false;
+    const target = flatAngles(profile).map((value, axis) => value - referenceAngles[axis]);
+    const tolerance = settings.postureTolerance + (active === profile.key ? settings.hysteresis : 0);
+    if (Math.hypot(...relative.map((value, axis) => value - target[axis])) > tolerance ||
+        Math.hypot(...filtered.map((value, axis) => value - target[axis])) > tolerance) return false;
+    if (!gravity) return true;
+    const expected = worldUp({beta: neutral.angles[0] + target[0], gamma: neutral.angles[1] + target[1]});
+    const measured = worldUp(profile);
+    const correction = [expected.x - measured.x, expected.y - measured.y, expected.z - measured.z];
+    return Math.hypot(...gravity.map((value, axis) =>
+      value - profile.gravity[axis] - correction[axis] * 9.81
+    )) <= settings.gravityTolerance;
+  });
+  return {filtered, key: candidates.length === 1 ? candidates[0].key : "conflict"};
 }
 
 export function phonePose(sample) {

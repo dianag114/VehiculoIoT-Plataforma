@@ -7,7 +7,7 @@ import { hasVerifiedSafetyContract } from './core/physical-release.js?v=diana-st
 import { monitorChannel, controlChannel } from './core/ws-client.js?v=diana-continuo';
 import { mountBank } from './core/bank.js?v=diana-final-20261210';
 import { commandKeys, labels, virtualVoiceCodes, virtualCabinLabels } from './control/command-catalog.js?v=diana-sensores-20261210';
-import { mountPractice } from './control/modalities.js?v=diana-continuo';
+import { mountPractice } from './control/modalities.js?v=diana-posturas';
 import { mountResources } from './administracion/resources.js?v=diana-continuo';
 import { mountLogin } from './auth/login.js';
 import { mountNavigation } from './core/router.js?v=diana-controles-20261210';
