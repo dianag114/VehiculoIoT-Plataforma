@@ -194,6 +194,12 @@ export function mountTwin(host) {
       movement = code === 9 ? null : { code, speed, duration, until: now + duration };
       last = now;
     },
+    continueMotion(code) {
+      const now = performance.now();
+      if (movement?.code === code && movement.until === Infinity) return;
+      movement = { code, speed: 1, duration: 1, until: Infinity };
+      last = now;
+    },
     stop() { movement = null; },
     resetView,
     setLights(enabled) {

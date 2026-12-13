@@ -4,11 +4,11 @@ import { readableCommand, readableDate } from './monitoreo/format.js';
 import { api } from './core/api-client.js?v=diana-historial-20261210';
 import { operationOrigin } from './core/config.js?v=diana-historial-20261210';
 import { hasVerifiedSafetyContract } from './core/physical-release.js?v=diana-stop-20261209';
-import { monitorChannel, controlChannel } from './core/ws-client.js?v=diana-historial-20261210';
+import { monitorChannel, controlChannel } from './core/ws-client.js?v=diana-continuo';
 import { mountBank } from './core/bank.js?v=diana-final-20261210';
 import { commandKeys, labels, virtualVoiceCodes, virtualCabinLabels } from './control/command-catalog.js?v=diana-sensores-20261210';
-import { mountPractice } from './control/modalities.js?v=diana-control-20261213';
-import { mountResources } from './administracion/resources.js?v=diana-accesorios-20261212';
+import { mountPractice } from './control/modalities.js?v=diana-continuo';
+import { mountResources } from './administracion/resources.js?v=diana-continuo';
 import { mountLogin } from './auth/login.js';
 import { mountNavigation } from './core/router.js?v=diana-controles-20261210';
 import { loadCatalog, renderCards } from './catalogo/catalog.js';
@@ -86,6 +86,7 @@ const physicalLabel = code => virtualCabinLabels[displayedPhysicalCode(code)] ??
 const virtualLabels = { ...labels, ...virtualCabinLabels,
   15: 'EXCAVAR CON LA PALA', 16: 'DESCARGAR LA PALA' };
 const physicalPulseMs = 200;
+let continuousInput, continuousFrame, continuousFrameTimer, queuedJoystickCode;
 // Sondeo del ESP8266 (500 ms), recepción (1200 ms), pulso (200 ms) y consulta del ACK.
 const physicalAckTimeoutMs = 2200; // La orden aún caduca a los 3000 ms en el servidor.
 const movementIntervalMs = 350;
@@ -204,6 +205,8 @@ function refreshControls() {
 }
 
 function disarm() {
+  queuedJoystickCode = undefined;
+  endContinuousInput();
   armAttempt += 1;
   interruptDemo();
   armed = false;
@@ -234,6 +237,8 @@ async function health() {
 }
 
 function stopPhysicalReplay() {
+  clearTimeout(continuousFrameTimer);
+  continuousFrame = undefined;
   clearTimeout(replayTimer);
   replayTimer = undefined;
   physicalReplays.length = 0;
@@ -249,7 +254,7 @@ function nextPhysicalReplay(generation) {
 }
 
 function replayConfirmedMotion(code) {
-  if (!labels[code] || code === 9 || virtualMode || preview) return;
+  if (!labels[code] || code === 9 || virtualMode || preview || continuousFrame || canUseContinuous(code)) return;
   const generation = epoch;
   physicalReplays.push(displayedPhysicalCode(code));
   if (replayTimer !== undefined) return;
@@ -367,11 +372,50 @@ function renderPhysicalHistory(history) {
   rows('history', history.slice(0, 10).map(item => ({
     comando: readableCommand(physicalLabel(Number(item.codigo)) ?? item.comando),
     modalidad: modalityNames[item.modalidad ?? item.origen.split(':')[1]] ?? '—',
-    fecha_hora: readableDate(item.fecha_hora_utc ?? item.fecha_hora),
-    estado: 'Confirmado',
+    fecha_hora: [item.fecha_hora_utc ?? item.fecha_hora, item.fecha_fin_utc]
+      .filter(Boolean).map(readableDate).join(' → '),
+    estado: ({ CONTINUO_ACTIVO: 'En movimiento', CONTINUO_FINALIZADO: 'Reposo confirmado',
+      CONTINUO_INTERRUMPIDO: 'Interrumpido' })[item.estado] ?? 'Confirmado',
     confirmacion: 'ESP8266 · ACK',
   })), ['comando', 'modalidad', 'fecha_hora', 'estado', 'confirmacion']);
   $('empty').textContent = history.length ? '' : 'Sin movimientos físicos confirmados';
+}
+
+function presentContinuousState(entries) {
+  const live = entries.find(item => item.estado === 'CONTINUO_ACTIVO' && item.confirmado === true);
+  if (continuousInput?.ending && entries.some(item => item.id === continuousInput.id && item.fin)) {
+    clearTimeout(continuousInput.finishTimeout);
+    continuousInput = undefined;
+    const queued = queuedJoystickCode;
+    queuedJoystickCode = undefined;
+    if (queued && method === 'manual' && navigation.current === 'control' && canUseContinuous(queued)) {
+      startContinuousInput(queued, 'manual');
+    }
+    refreshControls();
+  }
+  // WSS emite instantáneas. Una animación sin actualizaciones caduca localmente.
+  if (!live || virtualMode || preview || !deviceReady) {
+    if (continuousFrame) {
+      clearTimeout(continuousFrameTimer);
+      continuousFrame = undefined;
+      twin?.stop();
+    }
+    return;
+  }
+  continuousFrame = live.id;
+  clearTimeout(continuousFrameTimer);
+  const generation = epoch;
+  const render = () => {
+    if (generation === epoch && continuousFrame === live.id) twin?.continueMotion(displayedPhysicalCode(Number(live.codigo)));
+  };
+  if (twin) render();
+  else void loadTwin().then(render);
+  continuousFrameTimer = setTimeout(() => {
+    if (continuousFrame === live.id) {
+      continuousFrame = undefined;
+      twin?.stop();
+    }
+  }, 1800);
 }
 
 async function refreshMonitor(generation = epoch) {
@@ -396,10 +440,10 @@ async function refreshMonitor(generation = epoch) {
     }
     if (historyResult.status === 'rejected') throw historyResult.reason;
     const history = historyResult.value;
-    const acknowledgments = history.filter(item =>
-      isDeviceAck(item) && Number.isSafeInteger(Number(item.id_historial))
-    ).sort((a, b) => Number(b.id_historial) - Number(a.id_historial));
-    renderPhysicalHistory(acknowledgments);
+    const confirmedHistory = history.filter(isDeviceAck);
+    renderPhysicalHistory(confirmedHistory);
+    const acknowledgments = confirmedHistory.filter(item => Number.isSafeInteger(Number(item.id_historial)))
+      .sort((a, b) => Number(b.id_historial) - Number(a.id_historial));
     const latest = acknowledgments[0];
     if (latest) {
       const confirmedLabel = physicalLabel(Number(latest.codigo)) ?? latest.comando;
@@ -459,6 +503,7 @@ function monitor(generation) {
         applyDevicePresence(event.conectado_wss);
         refreshControls();
       }
+      if (Array.isArray(event.ejecuciones)) presentContinuousState(event.ejecuciones);
       if (event.tipo === 'conexion' || event.tipo === 'historial_actualizado') {
         void refreshMonitor(generation);
       }
@@ -596,6 +641,7 @@ async function sendPhysical(code, socket, commandId, csrf, bankStopId, modality)
 
 function issueStop(force = false, modality) {
   interruptDemo();
+  endContinuousInput();
   cancelDemoPreview();
   // El gemelo físico solo reproduce pulsos ya ejecutados y confirmados.
   // DETENER corta el hardware sin borrar una confirmación que acaba de llegar.
@@ -661,6 +707,7 @@ function dispatch(origin, key) {
 
     return true;
   }
+  if (canUseContinuous(code)) return startContinuousInput(code, origin, origin === 'voice' ? 500 : undefined);
   return Boolean(dispatchMovement(code, origin));
 }
 
@@ -679,9 +726,67 @@ function commandFor(origin, key) {
   return regular;
 }
 
+function canUseContinuous(code) {
+  return Number(selected?.id_vehiculo) === 1 && releaseConfiguration?.movimientos_continuos?.includes(code);
+}
+
+function endContinuousInput() {
+  const input = continuousInput;
+  if (!input || input.ending) return;
+  input.ending = true;
+  clearTimeout(input.renewal);
+  clearTimeout(input.duration);
+  void input.socket.endContinuous(input.id, input.csrf).catch(() => {
+    // El ESP8266 también deja vencer su autorización si falla este envío.
+    if (input === continuousInput && armed) void emergencyStop();
+  });
+  input.finishTimeout = setTimeout(() => {
+    if (input !== continuousInput) return;
+    continuousInput = undefined;
+    if (armed) void emergencyStop();
+    refreshControls();
+  }, 1800);
+}
+
+function startContinuousInput(code, modality, duration) {
+  const authorization = operationSession.orderId();
+  if (continuousInput || activeOrder || stopOrder || physicalNeedsStop ||
+      !armed || !ready() || !authorization || !commands.has(code)) return false;
+  const input = continuousInput = { id: crypto.randomUUID(), socket: channel, csrf: user.csrf, ending: false };
+  update({ requested: physicalLabel(code), result: 'Esperando confirmación del ESP8266' });
+
+  const renew = async () => {
+    if (input !== continuousInput || input.ending) return;
+    if (!armed || !ready() || operationSession.orderId() !== authorization) {
+      endContinuousInput();
+      return;
+    }
+    try {
+      await input.socket.renewContinuous(input.id, authorization, input.csrf);
+      if (!input.ending) input.renewal = setTimeout(renew, 250);
+    } catch {
+      if (!input.ending) void emergencyStop();
+    }
+  };
+  void input.socket.startContinuous(input.id, commands.get(code), authorization, input.csrf, modality)
+    .then(() => {
+      if (!input.ending && input === continuousInput) input.renewal = setTimeout(renew, 250);
+    })
+    .catch(error => {
+      if (input !== continuousInput) return;
+      clearTimeout(input.duration);
+      clearTimeout(input.finishTimeout);
+      continuousInput = undefined;
+      update({ result: error.message });
+      refreshControls();
+    });
+  if (duration) input.duration = setTimeout(endContinuousInput, duration);
+  return true;
+}
+
 function dispatchMovement(code, modality) {
 
-  if (physicalNeedsStop || activeOrder || stopOrder) {
+  if (continuousInput || physicalNeedsStop || activeOrder || stopOrder) {
     update({ result: 'Orden en curso. Espera DETENER antes de otro movimiento.' });
     return false;
   }
@@ -733,6 +838,21 @@ function dispatchMovement(code, modality) {
 function createBridge(name) {
   return {
     dispatch: key => dispatch(name, key),
+    moveJoystick(key) {
+      if (!key) {
+        queuedJoystickCode = undefined;
+        if (name === method && continuousInput) endContinuousInput();
+        return false;
+      }
+      const code = commandFor(name, key);
+      if (virtualMode || name !== method || !canUseContinuous(code)) return false;
+      if (continuousInput) {
+        queuedJoystickCode = code;
+        endContinuousInput();
+        return true;
+      }
+      return dispatch(name, key);
+    },
     isVirtual: () => virtualMode,
     hasCabinMapping,
     accessoryState: () => virtualMode ? { ...virtualAccessories } : null,
@@ -759,6 +879,7 @@ function createBridge(name) {
       return !demoRun && armed &&
         operationSession.valid() &&
         ready() &&
+        !continuousInput &&
         !activeOrder &&
         !stopOrder &&
         !physicalNeedsStop &&
@@ -771,7 +892,9 @@ function createBridge(name) {
         return;
       }
 
-      if (physicalNeedsStop) {
+      if (continuousInput) {
+        endContinuousInput();
+      } else if (physicalNeedsStop) {
         void emergencyStop();
       } else {
         void requestStop(false);
@@ -1153,7 +1276,7 @@ window.addEventListener('pagehide', event => {
 
 let twinLoading;
 function loadTwin() {
-  twinLoading ??= import('./gemelo-digital/twin-motion.js').then(module => {
+  twinLoading ??= import('./gemelo-digital/twin-motion.js?v=diana-continuo').then(module => {
     twin = module.mountTwin($('scene'));
     $('fallback').hidden = true;
     syncVirtualAccessories();
@@ -1303,7 +1426,7 @@ function playStoredDemo(name, unit, steps) {
 }
 function readyForDemo() {
   return selectedDemo && Number(selected?.id_vehiculo) === Number(selectedDemo.unit) &&
-    !activeOrder && !stopOrder && !physicalNeedsStop && !transition && !switchingMethod &&
+    !continuousInput && !activeOrder && !stopOrder && !physicalNeedsStop && !transition && !switchingMethod &&
     navigation.current === 'control' && armed && operationSession.valid() && ready() &&
     selectedDemo.steps.every(({ code, commandId }) => commands.get(code) === commandId);
 }
@@ -1340,13 +1463,35 @@ async function runPhysicalDemo() {
     }
     if (step.code === 9) break;
     status.textContent = 'Paso ' + (index + 1) + '/' + steps.length + ' · ' + physicalLabel(step.code);
-    const outcome = dispatchMovement(step.code, 'demo');
-    if (!outcome || !await outcome) {
-      if (demoRun === session) void emergencyStop();
-      return;
+    if (canUseContinuous(step.code)) {
+      const duration = step.configuredDuration ?? step.duration;
+      if (!startContinuousInput(step.code, 'demo', duration)) {
+        void emergencyStop();
+        return;
+      }
+      const operation = continuousInput;
+      await waitBetweenSteps(duration, session.signal);
+      if (demoRun !== session) return;
+      endContinuousInput();
+      const finishBy = performance.now() + 1900;
+      while (continuousInput === operation && demoRun === session && performance.now() < finishBy) {
+        await waitBetweenSteps(100, session.signal);
+      }
+      if (demoRun !== session) return;
+      if (continuousInput === operation || !armed) {
+        void emergencyStop();
+        return;
+      }
+      await waitBetweenSteps(step.pause, session.signal);
+    } else {
+      const outcome = dispatchMovement(step.code, 'demo');
+      if (!outcome || !await outcome) {
+        if (demoRun === session) void emergencyStop();
+        return;
+      }
+      const interval = Math.max(movementIntervalMs, step.duration + step.pause);
+      await waitBetweenSteps(Math.max(0, lastSend + interval - performance.now()), session.signal);
     }
-    const interval = Math.max(movementIntervalMs, step.duration + step.pause);
-    await waitBetweenSteps(Math.max(0, lastSend + interval - performance.now()), session.signal);
   }
   if (demoRun !== session) return;
   demoRun = undefined;

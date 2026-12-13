@@ -34,6 +34,13 @@ export function controlChannel(id, onStatus = ()=>{}) {
     stop:(csrf,key=crypto.randomUUID(),modalidad)=>request({tipo:'detener',csrf,clave:key,modalidad}),
     bankPulse:(code,stop,csrf)=>request({tipo:'banco_pulso',codigo:code,
       parada_id:stop,armado_local:true,csrf}),
+    startContinuous:(id, command, operationId, csrf, modality)=>request({
+      tipo:'movimiento_inicio',id,id_comando:command,operation_id:operationId,csrf,modalidad
+    }),
+    renewContinuous:(id, operationId, csrf)=>request({
+      tipo:'movimiento_renovar',id,operation_id:operationId,csrf
+    }),
+    endContinuous:(id, csrf)=>request({tipo:'movimiento_fin',id,csrf}),
     requestOperation:csrf=>request({
       tipo:'operacion_solicitar',csrf
     }),

@@ -63,6 +63,24 @@ struct Order {
   uint32_t duration;
 };
 
+// Deshabilitado mientras no exista un límite validado para cada mecanismo.
+#ifndef IOT_CONTINUOUS_MOTOR_LIMITS_MS
+#define IOT_CONTINUOUS_MOTOR_LIMITS_MS 0, 0, 0, 0, 0, 0, 0, 0
+#endif
+constexpr uint32_t continuousMotorLimits[] = { IOT_CONTINUOUS_MOTOR_LIMITS_MS };
+static_assert(sizeof(continuousMotorLimits) / sizeof(continuousMotorLimits[0]) == 8,
+              "Configura un límite independiente para cada salida.");
+constexpr uint32_t MAX_RENEWAL_MS = 1000;
+
+struct ContinuousMotion {
+  char id[37] = {};
+  char nonce[33] = {};
+  uint32_t started = 0;
+  uint32_t sequence = 0;
+  int code = 0;
+  bool active() const { return code != 0; }
+};
+
 struct PollMetrics {
   uint32_t requests;
   uint32_t responses;
@@ -82,6 +100,8 @@ WebSocketsClient socketClient;
 WiFiManager networks;
 Phase phase = Phase::Offline;
 Order order{};
+ContinuousMotion continuous{};
+ContinuousMotion completedContinuous{};
 char recentOrders[RECENT_ORDER_COUNT][sizeof(order.id)]{};
 size_t recentIndex = 0;
 bool configured = false;
@@ -141,6 +161,7 @@ void allOff() {
   writeOutputs(0);
   pulseEnded = false;
   interrupts();
+  continuous = {};
 }
 
 void revokeLocalSession() {
@@ -153,6 +174,7 @@ void revokeLocalSession() {
 }
 
 void resetLink() {
+  completedContinuous = {};
   revokeLocalSession();
   allOff();
   phase = Phase::Offline;
@@ -376,6 +398,71 @@ bool decodeOrder(JsonObjectConst reply) {
   return true;
 }
 
+bool receiveContinuousMotion(JsonObjectConst reply, uint32_t receivedAt) {
+  const auto code = reply["codigo"];
+  const auto sequence = reply["secuencia"];
+  const auto lease = reply["vigencia_ms"];
+  const auto authorization = reply["operacion_ms"];
+  const auto id = reply["id"].as<JsonString>();
+  const auto nonce = reply["nonce"].as<JsonString>();
+  const char* auth = reply["operation_id"] | "";
+  if (!code.is<int>() || !sequence.is<uint32_t>() || !lease.is<uint32_t>() ||
+      !authorization.is<uint32_t>() || !authorization.as<uint32_t>() || authorization.as<uint32_t>() > 5000 ||
+      !validOrderId(id) || !validNonce(nonce) || !sessionRequested ||
+      !operationId[0] || strcmp(auth, operationId) ||
+      deadlineReached(receivedAt, sessionDeadline) ||
+      deadlineReached(receivedAt, operationDeadline) ||
+      receivedAt - pollSentAt >= ORDER_ACCEPT_WINDOW_MS) return false;
+
+  const int command = code.as<int>();
+  const uint32_t revision = sequence.as<uint32_t>();
+  uint32_t duration = lease.as<uint32_t>();
+  if (command < 1 || command > 8 || !duration || duration > MAX_RENEWAL_MS) return false;
+  const uint32_t limit = continuousMotorLimits[command - 1];
+  if (!limit) return false;
+
+  const bool updating = continuous.active();
+  if (updating) {
+    if (pulseEnded || command != continuous.code ||
+        strcmp(continuous.id, id.c_str()) || strcmp(continuous.nonce, nonce.c_str()) ||
+        revision <= continuous.sequence) return false;
+    const uint32_t elapsed = receivedAt - continuous.started;
+    if (elapsed >= limit) return false;
+    duration = min(duration, limit - elapsed);
+  } else {
+    if (!stopConfirmed || revision != 1) return false;
+    for (const auto &recent : recentOrders) {
+      if (!strcmp(recent, id.c_str())) return false;
+    }
+    strlcpy(recentOrders[recentIndex], id.c_str(), sizeof(recentOrders[recentIndex]));
+    recentIndex = (recentIndex + 1) % RECENT_ORDER_COUNT;
+    strlcpy(continuous.id, id.c_str(), sizeof(continuous.id));
+    strlcpy(continuous.nonce, nonce.c_str(), sizeof(continuous.nonce));
+    completedContinuous = {};
+    continuous.started = receivedAt;
+    continuous.code = command;
+    stopConfirmed = false;
+    duration = min(duration, limit);
+  }
+
+  operationDeadline = receivedAt + authorization.as<uint32_t>();
+  duration = min(duration, sessionDeadline - receivedAt);
+  duration = min(duration, operationDeadline - receivedAt);
+  continuous.sequence = revision;
+  noInterrupts();
+  // Si Timer1 venció durante el procesamiento, jamás se vuelve a energizar.
+  if (updating && pulseEnded) {
+    interrupts();
+    return false;
+  }
+  pulseEnded = false;
+  timer1_enable(TIM_DIV16, TIM_EDGE, TIM_SINGLE);
+  timer1_write(duration * TIMER_TICKS_PER_MS);
+  if (!updating) writeOutputs(static_cast<uint8_t>(1U << (command - 1)));
+  interrupts();
+  return true;
+}
+
 void onSocket(WStype_t type, uint8_t *payload, size_t length) {
   if (disconnectRequested) return;
   if (type == WStype_CONNECTED) {
@@ -448,10 +535,35 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
 
     Serial.println(F("Operacion revocada. Salidas apagadas."));
 
+  } else if (phase == Phase::AwaitOrder && kind == "movimiento_continuo") {
+    metrics.recordResponse(receivedAt - pollSentAt);
+    if (!receiveContinuousMotion(reply, receivedAt)) {
+      failLink("RENOVACION_DE_MOVIMIENTO_INVALIDA");
+      return;
+    }
+    phase = Phase::Idle;
+  } else if (phase == Phase::AwaitOrder && kind == "fin_movimiento") {
+    metrics.recordResponse(receivedAt - pollSentAt);
+    const char* id = reply["id"] | "";
+    const char* nonce = reply["nonce"] | "";
+    if (!continuous.active() || strcmp(id, continuous.id) != 0 ||
+        strcmp(nonce, continuous.nonce) != 0) {
+      failLink("FIN_DE_MOVIMIENTO_INVALIDO");
+      return;
+    }
+    const ContinuousMotion completed = continuous;
+    allOff();
+    completedContinuous = completed;
+    stopConfirmed = true;
+    phase = Phase::Idle;
   } else if (phase == Phase::AwaitOrder && kind == "sin_orden") {
     metrics.recordResponse(receivedAt - pollSentAt);
     phase = Phase::Idle;
   } else if (phase == Phase::AwaitOrder && kind == "orden" && decodeOrder(reply)) {
+    if (continuous.active() && order.code != STOP_CODE) {
+      failLink("ORDEN_INCOMPATIBLE_CON_MOVIMIENTO_ACTIVO");
+      return;
+    }
     metrics.recordResponse(receivedAt - pollSentAt);
     phase = Phase::OrderReady;
   } else if (phase == Phase::AwaitReceipt && kind == "ack_recibido" &&
@@ -473,7 +585,7 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
 }
 
 bool sendMessage(JsonDocument &document, Phase nextPhase) {
-  char message[160];
+  char message[320];
   const size_t length = measureJson(document);
   if (length >= sizeof(message)) return false;
   serializeJson(document, message, sizeof(message));
@@ -734,6 +846,13 @@ void setup() {
 
 void loop() {
   readConsole();
+  if (continuous.active() &&
+      (pulseEnded || WiFi.status() != WL_CONNECTED ||
+       deadlineReached(millis(), sessionDeadline) ||
+       deadlineReached(millis(), operationDeadline))) {
+    failLink("CADUCIDAD_DE_MOVIMIENTO_CONTINUO");
+    return;
+  }
   if (phase == Phase::Pulsing) {
     if (WiFi.status() != WL_CONNECTED) failLink("WIFI_PERDIDA_DURANTE_PULSO");
     else if (pulseEnded) sendCompletion(false);
@@ -777,6 +896,13 @@ void loop() {
     JsonDocument request;
     request["tipo"] = "siguiente";
     request["protocolo"] = 2;
+    if (continuousMotorLimits[0] || continuousMotorLimits[1]) {
+      JsonArray capabilities = request["continuo"].to<JsonArray>();
+      for (int i = 0; i < 2; ++i) {
+        if (continuousMotorLimits[i]) capabilities.add(i + 1);
+      }
+      nextPoll = now + 150;
+    }
 
     if (sessionRequested &&
         deadlineReached(millis(), sessionDeadline)) {
@@ -789,6 +915,15 @@ void loop() {
     }
 
     request["sesion_local"] = sessionRequested;
+    if (continuous.active()) {
+      request["movimiento_id"] = continuous.id;
+      request["movimiento_secuencia"] = continuous.sequence;
+      request["movimiento_nonce"] = continuous.nonce;
+    } else if (completedContinuous.active()) {
+      request["fin_id"] = completedContinuous.id;
+      request["fin_nonce"] = completedContinuous.nonce;
+      request["fin_secuencia"] = completedContinuous.sequence;
+    }
 
     if (sessionRequested &&
         pendingChallenge[0] != '\0' &&

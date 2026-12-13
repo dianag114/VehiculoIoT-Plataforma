@@ -200,10 +200,10 @@ export function mountResources({ selected, user, refresh, onDenied, preview, can
         const compatible = steps.some(step => step.code !== 9) && steps.every((step, index) =>
           step.code === 9 ? index === steps.length - 1 : step.duration > 0);
         if (compatible && canPrepareOperation()) {
-          const physicalSteps = steps.map(step => step.code === 9 ? step : { ...step, duration: 200 });
+          const physicalSteps = steps.map(step => step.code === 9 ? step : { ...step, duration: 200, configuredDuration: step.duration });
           const note = document.createElement('p');
           note.className = 'muted';
-          note.textContent = 'En operación física cada movimiento ejecuta un pulso de 200 ms. Se conservan las pausas.';
+          note.textContent = 'En operación física se conservan las pausas. Los movimientos con control continuo usan la duración configurada.';
           controls.push(note);
           controls.push(button('Seleccionar para operación física', () => {
             if (generation !== loaded || selected() !== unit) return;

@@ -85,8 +85,11 @@ export async function mountPractice(method, host, bridge) {
   const joystick = createJoystick(stick, root.getElementById('knob'), key => {
     stickStatus.textContent = movementButtons[key] ?? 'Neutral';
     if (key) {
-      if (bridge.canPropose(key)) bridge.dispatch(key);
-    } else bridge.stop();
+      if (!bridge.moveJoystick(key) && bridge.canPropose(key)) bridge.dispatch(key);
+    } else {
+      bridge.moveJoystick(null);
+      bridge.stop();
+    }
   });
   const buttons = Object.entries(movementButtons).map(([key, text]) => {
     const element = document.createElement('button');
