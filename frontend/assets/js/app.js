@@ -86,6 +86,8 @@ const physicalLabel = code => virtualCabinLabels[displayedPhysicalCode(code)] ??
 const virtualLabels = { ...labels, ...virtualCabinLabels,
   15: 'EXCAVAR CON LA PALA', 16: 'DESCARGAR LA PALA' };
 const physicalPulseMs = 200;
+// Sondeo del ESP8266 (500 ms), recepción (1200 ms), pulso (200 ms) y consulta del ACK.
+const physicalAckTimeoutMs = 2200; // La orden aún caduca a los 3000 ms en el servidor.
 const movementIntervalMs = 350;
 const bank = mountBank({
   eligible: () => !virtualMode && eligible() && releaseConfiguration?.banco_vehiculo === Number(selected.id_vehiculo),
@@ -698,7 +700,7 @@ function dispatchMovement(code, modality) {
     if (connection === connectionEpoch && armed) {
       void emergencyStop();
     }
-  }, 750);
+  }, physicalAckTimeoutMs);
   activeOrder = sendPhysical(
     code, channel, commands.get(code), user.csrf, undefined, modality
   ).then(confirmed => {
