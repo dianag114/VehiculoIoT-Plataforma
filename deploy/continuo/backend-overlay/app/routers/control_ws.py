@@ -118,6 +118,7 @@ def control_mode(person=Depends(current)):
         raise HTTPException(404, "Control WSS no disponible")
     return {"modo": "wss", "parada_habilitada": True,
             "movimiento_habilitado": physical_release_validated(),
+            "continuo_configurado": os.getenv("IOT_WSS_CONTINUOUS_ENABLED") == "1",
             "movimientos_continuos": list(continuous_codes(devices.get(1))),
             "banco_vehiculo": None if physical_release_validated() else BANK_VEHICLE}
 
@@ -295,7 +296,8 @@ def continuous_poll(db, vehicle_id, link, message, legacy_pending):
         move = link.continuous
         if not move:
             return None
-        if message.get("fin_id") == move.id and message.get("fin_nonce") == move.nonce:
+        if (move.ending and message.get("fin_id") == move.id and message.get("fin_nonce") == move.nonce
+                and type(message.get("fin_secuencia")) is int and message["fin_secuencia"] == move.sequence):
             close_continuous(db, vehicle_id, link, confirmed=True)
             return None
         if legacy_pending:
@@ -952,6 +954,11 @@ async def control(websocket: WebSocket, vehicle_id: int):
                 result = await run_in_threadpool(handle_panel, vehicle_id, cookie, message, panel)
             except HTTPException as error:
                 result = {"tipo": "error", "detalle": error.detail, "status": error.status_code}
+                if message.get("tipo") == "movimiento_inicio":
+                    logger.info("Inicio continuo rechazado vehiculo=%d estado=%d motivo=%s",
+                                vehicle_id, error.status_code, error.detail)
+            if result.get("tipo") == "movimiento_iniciado":
+                logger.info("Inicio continuo aceptado vehiculo=%d id=%s", vehicle_id, result["id"])
             await websocket.send_json({**result, "request_id": request_id})
     except HTTPException:
         await websocket.close(code=1008)

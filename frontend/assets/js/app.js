@@ -383,13 +383,19 @@ function renderPhysicalHistory(history) {
 
 function presentContinuousState(entries) {
   const live = entries.find(item => item.estado === 'CONTINUO_ACTIVO' && item.confirmado === true);
-  if (continuousInput?.ending && entries.some(item => item.id === continuousInput.id && item.fin)) {
+  const ended = continuousInput && entries.find(item => item.id === continuousInput.id && item.fin);
+  if (ended) {
+    const normalEnd = ended.estado === 'CONTINUO_FINALIZADO';
     clearTimeout(continuousInput.finishTimeout);
+    clearTimeout(continuousInput.renewal);
+    clearTimeout(continuousInput.duration);
     continuousInput = undefined;
     const queued = queuedJoystickCode;
     queuedJoystickCode = undefined;
-    if (queued && method === 'manual' && navigation.current === 'control' && canUseContinuous(queued)) {
+    if (normalEnd && queued && method === 'manual' && navigation.current === 'control' && canUseContinuous(queued)) {
       startContinuousInput(queued, 'manual');
+    } else if (!normalEnd && armed) {
+      void emergencyStop('El ESP8266 interrumpió el movimiento.');
     }
     refreshControls();
   }
@@ -707,7 +713,13 @@ function dispatch(origin, key) {
 
     return true;
   }
-  if (canUseContinuous(code)) return startContinuousInput(code, origin, origin === 'voice' ? 500 : undefined);
+  if (requiresContinuous(code)) {
+    if (!canUseContinuous(code)) {
+      update({ requested: physicalLabel(code), result: 'El ESP8266 aún no anunció control continuo' });
+      return false;
+    }
+    return startContinuousInput(code, origin, origin === 'voice' ? 500 : undefined);
+  }
   return Boolean(dispatchMovement(code, origin));
 }
 
@@ -724,6 +736,11 @@ function commandFor(origin, key) {
   // Las inclinaciones y gestos de orugas no deben accionar la cabina física.
   if ((origin === 'sensor' || origin === 'vision') && cabinOutputs[regular]) return undefined;
   return regular;
+}
+
+function requiresContinuous(code) {
+  return Number(selected?.id_vehiculo) === 1 && (code === 1 || code === 2) &&
+    releaseConfiguration?.continuo_configurado === true;
 }
 
 function canUseContinuous(code) {
@@ -1463,7 +1480,12 @@ async function runPhysicalDemo() {
     }
     if (step.code === 9) break;
     status.textContent = 'Paso ' + (index + 1) + '/' + steps.length + ' · ' + physicalLabel(step.code);
-    if (canUseContinuous(step.code)) {
+    if (requiresContinuous(step.code)) {
+      if (!canUseContinuous(step.code)) {
+        status.textContent = 'El ESP8266 aún no anunció control continuo';
+        void emergencyStop();
+        return;
+      }
       const duration = step.configuredDuration ?? step.duration;
       if (!startContinuousInput(step.code, 'demo', duration)) {
         void emergencyStop();
