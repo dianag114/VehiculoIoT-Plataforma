@@ -45,6 +45,7 @@ CONTINUOUS_CODES = tuple(range(1, 9))
 CONTINUOUS_PREFIX = 'wss-continuo-'
 INTENT_SECONDS = 0.9
 LEASE_MS = 850
+MAX_MOTION_IN_FLIGHT = 2
 CONTINUOUS_STATES = ('CONTINUO_PENDIENTE', 'CONTINUO_ACTIVO')
 continuity_lock = RLock()
 MODALITIES = ("manual", "vision", "sensor", "voice", "demo")
@@ -87,7 +88,7 @@ class ContinuousMovement:
     pending_event: bool = True
     end_sent: bool = False
     finished_ack: bool = False
-    sent_at: float = 0.0
+    sent_at: dict[int, float] = field(default_factory=dict)
 
 
 @dataclass
@@ -408,7 +409,7 @@ def next_motion_event(vehicle_id, link):
                 return {"tipo": "fin_movimiento_evento", "id": move.id, "nonce": move.nonce,
                         "secuencia": move.sequence}
             return None
-        if not move.pending_event or move.sequence != move.acknowledged:
+        if not move.pending_event or move.sequence - move.acknowledged >= MAX_MOTION_IN_FLIGHT:
             return None
         authorization = min(move.panel.operation_until, link.local_operation_until)
         duration = min(LEASE_MS, int((min(move.until, authorization) - timestamp) * 1000))
@@ -417,7 +418,7 @@ def next_motion_event(vehicle_id, link):
             return None
         move.pending_event = False
         move.sequence += 1
-        move.sent_at = timestamp
+        move.sent_at[move.sequence] = timestamp
         timing_log.info("Traccion envio id=%s codigo=%d secuencia=%d vigencia_ms=%d referencia_ms=%d",
                         move.id, move.code, move.sequence, duration, anchor_age)
         return {"tipo": "movimiento_evento", "id": move.id, "nonce": move.nonce,
@@ -434,12 +435,13 @@ def acknowledge_motion_event(vehicle_id, link, message):
         sequence = message.get("secuencia")
         if (not link.event_capable or not move or not move.sequence
                 or message.get("id") != move.id or message.get("nonce") != move.nonce
-                or type(sequence) is not int or sequence <= 0
-                or (sequence != move.sequence and not (cutoff and sequence == move.sequence - 1))):
+                or type(sequence) is not int or not 0 < sequence <= move.sequence):
             return None
         finishing = message["tipo"] == "movimiento_fin_ack"
         if finishing:
-            if (not move.ending and not cutoff) or move.finished_ack:
+            if (not cutoff and (not move.ending or sequence != move.sequence)) or move.finished_ack:
+                return None
+            if cutoff and sequence < max(move.acknowledged, move.sequence - MAX_MOTION_IN_FLIGHT):
                 return None
             move.finished_ack = True
             move.ending = True
@@ -450,12 +452,15 @@ def acknowledge_motion_event(vehicle_id, link, message):
                 revoke_device_operation(vehicle_id, link)
                 return move, finishing, cutoff
         if not finishing:
-            if move.acknowledged == move.sequence:
+            if sequence <= move.acknowledged:
                 return None
-            move.acknowledged = move.sequence
+            first_ack = move.acknowledged == 0
+            move.acknowledged = sequence
+            sent = move.sent_at.get(sequence, monotonic())
+            move.sent_at = {number: when for number, when in move.sent_at.items() if number > sequence}
             timing_log.info("Traccion ack id=%s secuencia=%d demora_ms=%.0f",
-                            move.id, sequence, (monotonic() - move.sent_at) * 1000)
-            if move.sequence != 1:
+                            move.id, sequence, (monotonic() - sent) * 1000)
+            if not first_ack:
                 return None
         return move, finishing
 
