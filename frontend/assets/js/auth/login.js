@@ -1,5 +1,5 @@
 import { api } from '../core/api-client.js';
-import { API_BASE, operationOrigin } from '../core/config.js';
+import { operationOrigin } from '../core/config.js';
 
 export function mountLogin({ loggedIn, showCatalog }) {
   const form = document.getElementById('login');
@@ -24,36 +24,18 @@ export function mountLogin({ loggedIn, showCatalog }) {
     showError('Tu sesión terminó. Inicia sesión de nuevo.');
   }
 
-  async function openOperationOrigin() {
-    const response = await fetch('/acceso-disponible', {
-      credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8000),
-    });
-    if (!response.ok || !response.headers.get('content-type')?.includes('text/html') ||
-        !(await response.text()).includes('id="access"')) {
-      throw new Error('La página de acceso en AWS aún no está disponible. Puedes consultar el catálogo.');
-    }
-    location.assign(new URL('/plataforma/', API_BASE));
-  }
-
   if (!operationOrigin) {
-    let transition;
-    function open() {
-      if (transition) return transition;
-      message.textContent = 'Abriendo el acceso seguro en AWS…';
-      message.hidden = false;
-      transition = openOperationOrigin().catch(error => showError(error.message))
-        .finally(() => { transition = undefined; });
-      return transition;
-    }
     for (const input of [form.elements.email, password]) {
-      input.readOnly = true;
+      input.disabled = true;
       input.autocomplete = 'off';
-      input.addEventListener('focus', open);
-      input.addEventListener('click', open);
     }
-    form.addEventListener('submit', event => { event.preventDefault(); void open(); });
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      showError('Migración a Vercel: acceso y control físico pendientes de validar.');
+    });
+    submit.disabled = true;
+    showError('Migración a Vercel: acceso y control físico pendientes de validar.');
     guest.addEventListener('click', showCatalog);
-    submit.disabled = false;
     return;
   }
 

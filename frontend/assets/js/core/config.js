@@ -1,6 +1,8 @@
-export const API_BASE = 'https://vehiculoo-iot.duckdns.org';
-export const WS_BASE = 'wss://vehiculoo-iot.duckdns.org';
-export const operationOrigin = location.origin === API_BASE;
+// Candidato Vercel: un solo origen, sin autorización de operación hasta integrar el backend.
+export const API_BASE = location.origin;
+export const WS_BASE = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host;
+export const backendIntegrated = false;
+export const operationOrigin = backendIntegrated && location.protocol === 'https:' && location.hostname.endsWith('.vercel.app');
 export const endpoints = Object.freeze({
   health: '/health',
   login: '/api/auth/login',
