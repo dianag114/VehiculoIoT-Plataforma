@@ -12,6 +12,7 @@ function settings(env=process.env) {
     return {upstream:upstream.origin,origin:origin.origin,
       privateAccess:env.IOT_PROXY_ENABLE_PRIVATE==='1',
       monitoring:env.IOT_PROXY_ENABLE_PRIVATE==='1' && (env.IOT_PROXY_ENABLE_MONITOR==='1' || env.IOT_PROXY_ENABLE_WSS==='1'),
+      device:env.IOT_PROXY_ENABLE_DEVICE==='1' && env.IOT_PROXY_ENABLE_PRIVATE==='1',
       controlCheck:env.IOT_PROXY_ENABLE_PRIVATE==='1' && env.IOT_PROXY_ENABLE_CONTROL_CHECK==='1',
       websocket:env.IOT_PROXY_ENABLE_PRIVATE==='1' && env.IOT_PROXY_ENABLE_WSS==='1'};
   } catch {return null;}
@@ -30,6 +31,6 @@ function wsRoute(channel,id) {
   return '/ws/'+channel+'/'+id;
 }
 function channelAllowed(cfg,channel) {
-  return channel==='monitoreo' ? cfg?.monitoring===true : ['control','dispositivo'].includes(channel) && cfg?.websocket===true;
+  return channel==='monitoreo' ? cfg?.monitoring===true : channel==='dispositivo' ? cfg?.device===true : channel==='control' && cfg?.websocket===true;
 }
 module.exports={settings,restRoute,wsRoute,channelAllowed};

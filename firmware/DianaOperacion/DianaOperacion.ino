@@ -17,10 +17,17 @@
 #include "config_operacion.h"
 #endif
 
-constexpr char WS_HOST[] = "vehiculoo-iot.duckdns.org";
+// El destino se cambia localmente solo tras validar el dominio y su CA.
+#ifndef IOT_WS_HOST
+#define IOT_WS_HOST "vehiculoo-iot.duckdns.org"
+#endif
+#ifndef IOT_WS_PATH
+#define IOT_WS_PATH "/ws/dispositivo/1"
+#endif
+constexpr char WS_HOST[] = IOT_WS_HOST;
 constexpr uint16_t WS_PORT = 443;
 constexpr uint32_t VEHICLE_ID = 1;
-constexpr char WS_PATH[] = "/ws/dispositivo/1";
+constexpr char WS_PATH[] = IOT_WS_PATH;
 
 constexpr uint8_t PIN_DS = D4;
 constexpr uint8_t PIN_STCP = D2;

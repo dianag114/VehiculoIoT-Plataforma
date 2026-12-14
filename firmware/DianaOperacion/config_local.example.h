@@ -4,6 +4,10 @@
 constexpr char DEVICE_TOKEN[] = "";
 constexpr char PORTAL_PASSWORD[] = "";
 
+// Para migrar al dominio final una vez publicado y validado (no usar el preview protegido):
+// #define IOT_WS_HOST "vehiculoiot-plataforma.vercel.app"
+// #define IOT_WS_PATH "/api/ws?channel=dispositivo&vehicle=1"
+
 // Certificado(s) público(s) de CA en formato PEM para el dominio de producción.
 constexpr char CA_PEM[] = "";
 
