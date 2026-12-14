@@ -386,18 +386,10 @@ function presentContinuousState(entries) {
   const ended = continuousInput && entries.find(item => item.id === continuousInput.id && item.fin);
   if (ended) {
     const normalEnd = ended.estado === 'CONTINUO_FINALIZADO';
-    clearTimeout(continuousInput.finishTimeout);
-    clearTimeout(continuousInput.renewal);
-    clearTimeout(continuousInput.duration);
-    continuousInput = undefined;
-    const queued = queuedJoystickCode;
-    queuedJoystickCode = undefined;
-    if (normalEnd && queued && method === 'manual' && navigation.current === 'control' && canUseContinuous(queued)) {
-      startContinuousInput(queued, 'manual');
-    } else if (!normalEnd && armed) {
+    settleContinuousInput(continuousInput, normalEnd);
+    if (!normalEnd && armed) {
       void emergencyStop('El ESP8266 interrumpió el movimiento.');
     }
-    refreshControls();
   }
   // WSS emite instantáneas. Una animación sin actualizaciones caduca localmente.
   if (!live || virtualMode || preview || !deviceReady) {
@@ -739,12 +731,26 @@ function commandFor(origin, key) {
 }
 
 function requiresContinuous(code) {
-  return Number(selected?.id_vehiculo) === 1 && (code === 1 || code === 2) &&
-    releaseConfiguration?.continuo_configurado === true;
+  return Number(selected?.id_vehiculo) === 1 && releaseConfiguration?.continuo_configurado === true &&
+    (code === 1 || code === 2 || releaseConfiguration.movimientos_continuos_configurados?.includes(code));
 }
 
 function canUseContinuous(code) {
   return Number(selected?.id_vehiculo) === 1 && releaseConfiguration?.movimientos_continuos?.includes(code);
+}
+
+function settleContinuousInput(input, safeToContinue) {
+  if (input !== continuousInput) return;
+  clearTimeout(input.finishTimeout);
+  clearTimeout(input.renewal);
+  clearTimeout(input.duration);
+  continuousInput = undefined;
+  const queued = queuedJoystickCode;
+  queuedJoystickCode = undefined;
+  if (safeToContinue && queued && method === 'manual' && navigation.current === 'control' && canUseContinuous(queued)) {
+    startContinuousInput(queued, 'manual');
+  }
+  refreshControls();
 }
 
 function endContinuousInput() {
@@ -753,7 +759,9 @@ function endContinuousInput() {
   input.ending = true;
   clearTimeout(input.renewal);
   clearTimeout(input.duration);
-  void input.socket.endContinuous(input.id, input.csrf).catch(() => {
+  void input.socket.endContinuous(input.id, input.csrf).then(result => {
+    if (result.id === input.id && result.sin_inicio === true) settleContinuousInput(input, true);
+  }).catch(() => {
     // El ESP8266 también deja vencer su autorización si falla este envío.
     if (input === continuousInput && armed) void emergencyStop();
   });

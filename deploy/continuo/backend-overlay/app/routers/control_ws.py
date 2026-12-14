@@ -41,7 +41,7 @@ CODES = {
 PREFIX = "wss-"
 BANK_PREFIX = "wss-banco-"
 ACK_ORIGIN = "ESP8266_ACK"
-CONTINUOUS_CODES = (1, 2)
+CONTINUOUS_CODES = tuple(range(1, 9))
 CONTINUOUS_PREFIX = 'wss-continuo-'
 INTENT_SECONDS = 0.9
 LEASE_MS = 850
@@ -119,6 +119,7 @@ def control_mode(person=Depends(current)):
     return {"modo": "wss", "parada_habilitada": True,
             "movimiento_habilitado": physical_release_validated(),
             "continuo_configurado": os.getenv("IOT_WSS_CONTINUOUS_ENABLED") == "1",
+            "movimientos_continuos_configurados": list(configured_continuous_codes()),
             "movimientos_continuos": list(continuous_codes(devices.get(1))),
             "banco_vehiculo": None if physical_release_validated() else BANK_VEHICLE}
 
@@ -216,10 +217,19 @@ def view(row, state=None):
             "confirmado": row["confirmado"]}
 
 
-def continuous_codes(link):
-    if not link or os.getenv("IOT_WSS_CONTINUOUS_ENABLED") != "1" or not physical_release_validated():
+def configured_continuous_codes():
+    if os.getenv("IOT_WSS_CONTINUOUS_ENABLED") != "1" or not physical_release_validated():
         return ()
-    return link.continuous_codes
+    configured = {code.strip() for code in os.getenv("IOT_WSS_CONTINUOUS_CODES", "1,2").split(",")}
+    if not configured <= {str(code) for code in CONTINUOUS_CODES}:
+        return ()
+    return tuple(code for code in CONTINUOUS_CODES if str(code) in configured)
+
+
+def continuous_codes(link):
+    if not link:
+        return ()
+    return tuple(code for code in configured_continuous_codes() if code in link.continuous_codes)
 
 
 def register_continuous_intent(db, vehicle_id, person, panel, message):
@@ -230,6 +240,9 @@ def register_continuous_intent(db, vehicle_id, person, panel, message):
         if op == "movimiento_fin":
             if movement and movement.panel is panel and message.get("id") == movement.id:
                 movement.ending = True
+                if movement.sequence == 0:
+                    close_continuous(db, vehicle_id, link, not_started=True)
+                    return {"tipo": "movimiento_fin", "id": movement.id, "sin_inicio": True}
             return {"tipo": "movimiento_fin"}
         received = message.get("operation_id")
         if (not operation_authorized(vehicle_id, panel) or not isinstance(received, str)
@@ -269,13 +282,15 @@ def register_continuous_intent(db, vehicle_id, person, panel, message):
         return {"tipo": "movimiento_iniciado", "id": identifier}
 
 
-def close_continuous(db, vehicle_id, link, confirmed=False):
+def close_continuous(db, vehicle_id, link, confirmed=False, not_started=False):
     movement = link.continuous
     if not movement:
         return
     row = db.get(Execution, movement.id)
     if row and row.estado in CONTINUOUS_STATES:
-        if confirmed and row.reportado:
+        if not_started:
+            row.estado = "CONTINUO_CANCELADO"
+        elif confirmed and row.reportado:
             row.estado = "CONTINUO_FINALIZADO"
         else:
             row.estado = "CONTINUO_INTERRUMPIDO"
@@ -289,10 +304,8 @@ def close_continuous(db, vehicle_id, link, confirmed=False):
 def continuous_poll(db, vehicle_id, link, message, legacy_pending):
     with continuity_lock:
         declared = message.get("continuo")
-        link.continuous_codes = (
-            tuple(code for code in CONTINUOUS_CODES if code in declared)
-            if isinstance(declared, list) else ()
-        )
+        reported_codes = {code for code in declared if type(code) is int} if isinstance(declared, list) else set()
+        link.continuous_codes = tuple(code for code in CONTINUOUS_CODES if code in reported_codes)
         move = link.continuous
         if not move:
             return None

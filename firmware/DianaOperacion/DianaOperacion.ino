@@ -433,8 +433,12 @@ bool receiveContinuousMotion(JsonObjectConst reply, uint32_t receivedAt) {
 
   const int command = code.as<int>();
   const uint32_t revision = sequence.as<uint32_t>();
+  const uint32_t transit = receivedAt - pollSentAt;
   uint32_t duration = lease.as<uint32_t>();
-  if (command < 1 || command > 8 || !duration || duration > MAX_RENEWAL_MS) return false;
+  if (command < 1 || command > 8 || duration > MAX_RENEWAL_MS ||
+      transit >= duration || transit >= authorization.as<uint32_t>()) return false;
+  // El tiempo consumido por la red no prolonga el permiso de movimiento.
+  duration -= transit;
   const uint32_t limit = continuousMotorLimits[command - 1];
   if (!limit) return false;
 
@@ -462,7 +466,7 @@ bool receiveContinuousMotion(JsonObjectConst reply, uint32_t receivedAt) {
     duration = min(duration, limit);
   }
 
-  operationDeadline = receivedAt + authorization.as<uint32_t>();
+  operationDeadline = receivedAt + authorization.as<uint32_t>() - transit;
   duration = min(duration, sessionDeadline - receivedAt);
   duration = min(duration, operationDeadline - receivedAt);
   continuous.sequence = revision;
@@ -931,13 +935,13 @@ void loop() {
     JsonDocument request;
     request["tipo"] = "siguiente";
     request["protocolo"] = 2;
-    if (continuousMotorLimits[0] || continuousMotorLimits[1]) {
-      JsonArray capabilities = request["continuo"].to<JsonArray>();
-      for (int i = 0; i < 2; ++i) {
-        if (continuousMotorLimits[i]) capabilities.add(i + 1);
-      }
-      if (sessionRequested) nextPoll = now + 150;
+    JsonArray capabilities;
+    for (int i = 0; i < 8; ++i) {
+      if (!continuousMotorLimits[i]) continue;
+      if (capabilities.isNull()) capabilities = request["continuo"].to<JsonArray>();
+      capabilities.add(i + 1);
     }
+    if (!capabilities.isNull() && sessionRequested) nextPoll = now + 150;
 
     if (sessionRequested &&
         deadlineReached(millis(), sessionDeadline)) {
