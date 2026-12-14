@@ -3,7 +3,6 @@
 #include <ESP8266WiFi.h>
 #include <WebSocketsClient.h>
 #include <WiFiManager.h>
-#include <sys/time.h>
 #include <time.h>
 
 #if __has_include("config_local.h")
@@ -128,6 +127,8 @@ bool sentRejection = false;
 volatile bool pulseEnded = false;
 uint32_t responseDeadline = 0;
 uint32_t pollSentAt = 0;
+uint32_t pollReference = 0;
+uint32_t previousPollSentAt = 0;
 uint32_t nextPoll = 0;
 uint32_t armDeadline = 0;
 uint32_t nextMetricsAt = 0;
@@ -439,13 +440,15 @@ bool receiveContinuousMotion(JsonObjectConst reply, uint32_t receivedAt, bool pu
   uint32_t transit = receivedAt - pollSentAt;
   uint32_t duration = lease.as<uint32_t>();
   if (pushed) {
-    if (!reply["vence_unix_ms"].is<uint64_t>()) return false;
-    timeval clock{};
-    if (gettimeofday(&clock, nullptr) != 0) return false;
-    const uint64_t unixMs = uint64_t(clock.tv_sec) * 1000 + clock.tv_usec / 1000;
-    const uint64_t expires = reply["vence_unix_ms"].as<uint64_t>();
-    if (expires <= unixMs || expires - unixMs > duration) return false;
-    transit = duration - static_cast<uint32_t>(expires - unixMs);
+    if (!reply["referencia"].is<uint32_t>() || !reply["plazo_ms"].is<uint32_t>()) return false;
+    const uint32_t reference = reply["referencia"].as<uint32_t>();
+    const uint32_t budget = reply["plazo_ms"].as<uint32_t>();
+    if (!reference || !pollReference || (reference != pollReference && reference != pollReference - 1) ||
+        budget < duration || budget - duration >= ORDER_ACCEPT_WINDOW_MS) return false;
+    const uint32_t sent = reference == pollReference ? pollSentAt : previousPollSentAt;
+    const uint32_t elapsed = receivedAt - sent;
+    if (elapsed >= budget) return false;
+    transit = duration - min(duration, budget - elapsed);
   }
   if (command < 1 || command > 8 || duration > MAX_RENEWAL_MS ||
       transit >= duration || transit >= authorization.as<uint32_t>()) return false;
@@ -556,6 +559,15 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
     revokeLocalSession();
     armed = stopConfirmed = false;
     if (stopped.active() && !sendMotionEventAck(stopped, true)) failLink("ERROR_ACK_DE_PARADA");
+    if (!disconnectRequested && validOrderId(reply["id"].as<JsonString>()) &&
+        validNonce(reply["nonce"].as<JsonString>())) {
+      JsonDocument ack;
+      ack["tipo"] = "parada_evento_ack";
+      ack["id"] = reply["id"].as<JsonString>();
+      ack["nonce"] = reply["nonce"].as<JsonString>();
+      if (!sendMessage(ack, phase, false)) failLink("ERROR_ACK_DE_PARADA");
+      else stopConfirmed = true;
+    }
     return;
   }
   if (motionEvents && kind == "fin_movimiento_evento") {
@@ -693,7 +705,10 @@ bool sendMessage(JsonDocument &document, Phase nextPhase, bool tracked) {
   const uint32_t started = millis();
   const bool poll = nextPhase == Phase::AwaitOrder;
   responseDeadline = started + (poll ? POLL_RESPONSE_TIMEOUT_MS : ACK_RECEIPT_TIMEOUT_MS);
-  if (poll) pollSentAt = started;
+  if (poll) {
+    previousPollSentAt = pollSentAt;
+    pollSentAt = started;
+  }
   if (!socketClient.sendTXT(message, length, true)) return false;
   if (poll) {
     ++metrics.requests;
@@ -1000,6 +1015,10 @@ void loop() {
     JsonDocument request;
     request["tipo"] = "siguiente";
     request["protocolo"] = motionEvents ? 3 : 2;
+    if (motionEvents) {
+      if (++pollReference == 0) ++pollReference;
+      request["referencia"] = pollReference;
+    }
     JsonArray capabilities;
     for (int i = 0; i < 8; ++i) {
       if (!continuousMotorLimits[i]) continue;

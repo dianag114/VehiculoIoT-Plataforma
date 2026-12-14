@@ -7,7 +7,7 @@ import os
 import secrets
 from dataclasses import dataclass, field
 from datetime import timedelta
-from time import monotonic, time_ns
+from time import monotonic
 from threading import RLock
 from uuid import UUID
 
@@ -85,6 +85,7 @@ class ContinuousMovement:
     acknowledged: int = 0
     pending_event: bool = True
     end_sent: bool = False
+    finished_ack: bool = False
 
 
 @dataclass
@@ -113,6 +114,10 @@ class DeviceLink:
     event_loop: asyncio.AbstractEventLoop | None = None
     event_ready: asyncio.Event = field(default_factory=asyncio.Event)
     stop_requested: bool = False
+    stop_event: tuple[str, str] | None = None
+    stop_event_pending: bool = False
+    anchor_id: int = 0
+    anchor_at: float = 0.0
 
 
 def enabled():
@@ -238,7 +243,7 @@ def configured_continuous_codes():
 
 
 def continuous_codes(link):
-    if not link or (link.event_capable and not link.event_verified):
+    if not link or (link.event_capable and (not link.event_verified or not link.anchor_id)):
         return ()
     return tuple(code for code in configured_continuous_codes() if code in link.continuous_codes)
 
@@ -247,6 +252,8 @@ def register_continuous_intent(db, vehicle_id, person, panel, message):
     op = message["tipo"]
     link = devices.get(vehicle_id)
     with continuity_lock:
+        if link and op == "movimiento_inicio":
+            cancel_unsent_motion_event(db, vehicle_id, link)
         movement = link.continuous if link else None
         if op == "movimiento_fin":
             if movement and movement.panel is panel and message.get("id") == movement.id:
@@ -375,8 +382,11 @@ def next_motion_event(vehicle_id, link):
                 link.continuous.ending = True
                 link.continuous.end_sent = True
             return {"tipo": "parada_evento"}
+        if link.stop_event_pending and link.stop_event:
+            link.stop_event_pending = False
+            return {"tipo": "parada_evento", "id": link.stop_event[0], "nonce": link.stop_event[1]}
         if not link.event_verified:
-            if link.event_probe is None:
+            if link.event_probe is None or monotonic() - link.event_probe_at >= 2:
                 link.event_probe = secrets.token_hex(16)
                 link.event_probe_at = monotonic()
                 return {"tipo": "latido_evento", "id": link.event_probe}
@@ -397,13 +407,14 @@ def next_motion_event(vehicle_id, link):
             return None
         authorization = min(move.panel.operation_until, link.local_operation_until)
         duration = min(LEASE_MS, int((min(move.until, authorization) - timestamp) * 1000))
-        if duration <= 0:
+        anchor_age = int((timestamp - link.anchor_at) * 1000)
+        if duration <= 0 or not link.anchor_id or not 0 <= anchor_age < 1200:
             return None
         move.pending_event = False
         move.sequence += 1
         return {"tipo": "movimiento_evento", "id": move.id, "nonce": move.nonce,
                 "codigo": move.code, "secuencia": move.sequence, "vigencia_ms": duration,
-                "vence_unix_ms": time_ns() // 1_000_000 + duration,
+                "referencia": link.anchor_id, "plazo_ms": anchor_age + duration,
                 "operation_id": move.panel.operation_id,
                 "operacion_ms": min(5000, int((authorization - timestamp) * 1000))}
 
@@ -416,8 +427,10 @@ def acknowledge_motion_event(vehicle_id, link, message):
                 or type(message.get("secuencia")) is not int or message["secuencia"] != move.sequence):
             return None
         finishing = message["tipo"] == "movimiento_fin_ack"
-        if finishing and not move.ending:
-            return None
+        if finishing:
+            if not move.ending or move.finished_ack:
+                return None
+            move.finished_ack = True
         if not finishing:
             if move.acknowledged == move.sequence:
                 return None
@@ -447,6 +460,15 @@ def persist_motion_event(vehicle_id, link, move, finishing):
     return changed
 
 
+def cancel_unsent_motion_event(db, vehicle_id, link):
+    with continuity_lock:
+        move = link.continuous
+        if move and move.sequence == 0 and (
+            move.ending or monotonic() >= move.until or not operation_authorized(vehicle_id, move.panel)
+        ):
+            close_continuous(db, vehicle_id, link, not_started=True)
+
+
 async def send_device_events(websocket, vehicle_id, link):
     while True:
         await link.event_ready.wait()
@@ -455,16 +477,38 @@ async def send_device_events(websocket, vehicle_id, link):
             event = next_motion_event(vehicle_id, link)
             if event:
                 await websocket.send_json(event)
+        if link.stop_event_pending:
+            link.event_ready.set()
 
 
 async def persist_device_events(vehicle_id, link, acknowledgments):
     while True:
         record = await acknowledgments.get()
         try:
-            if await run_in_threadpool(persist_motion_event, vehicle_id, link, *record):
+            handler = persist_stop_event if len(record) == 1 else persist_motion_event
+            if await run_in_threadpool(handler, vehicle_id, link, *record):
                 notify_monitor(vehicle_id)
         finally:
             acknowledgments.task_done()
+
+
+def persist_stop_event(vehicle_id, link, event):
+    identifier, _ = event
+    with Session() as db:
+        orders.lock_unit(db, vehicle_id)
+        row = db.get(Execution, identifier, with_for_update=True)
+        if not row or row.vehicle_id != vehicle_id or row.estado != "ENVIADO":
+            return False
+        cmd = physical_command(db, vehicle_id, row.command_id)
+        if cmd.codigo != 9 or expire_physical_order(row, now()):
+            db.commit()
+            return False
+        orders.write_history(db, row, history_origin(row.idempotency))
+        set_vehicle_state(db, vehicle_id, True, row.command_id)
+        row.estado, row.reportado, row.actualizado = "CONFIRMADO", True, now()
+        db.commit()
+        link.confirmed_stop_id = identifier
+        return True
 
 
 def handle_panel(vehicle_id, cookie, message, panel=None):
@@ -606,6 +650,16 @@ def handle_panel(vehicle_id, cookie, message, panel=None):
                     revoke_operation(panel)
                     panel.stop_id = result["id"]
                     panel.movement_id = None
+                    if link and link.event_capable and link.anchor_id and result["estado"] == "ACEPTADO":
+                        orders.lock_unit(db, vehicle_id)
+                        row = db.get(Execution, result["id"], with_for_update=True)
+                        if row and row.estado == "ACEPTADO" and not expire_physical_order(row, now()):
+                            row.estado, row.actualizado = "ENVIADO", now()
+                            db.commit()
+                            with continuity_lock:
+                                link.stop_event = (row.id, secrets.token_hex(16))
+                                link.stop_event_pending = True
+                            return view(result, state="ENVIADO")
                 elif result["estado"] in orders.PENDING:
                     panel.movement_id = result["id"]
             return view(result)
@@ -632,6 +686,7 @@ def handle_device(vehicle_id, token, link, message):
             protocol = message.get("protocolo")
             link.operation_capable = type(protocol) is int and protocol in (2, 3)
             link.event_capable = type(protocol) is int and protocol == 3
+            cancel_unsent_motion_event(db, vehicle_id, link)
 
             if not link.operation_capable:
                 revoke_device_operation(vehicle_id, link)
@@ -1043,7 +1098,7 @@ async def receive(websocket, timeout):
         data = json.loads(raw) if len(raw) <= 1024 else None
     except ValueError:
         data = None
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or not isinstance(data.get("tipo"), str):
         raise HTTPException(422, "Mensaje inválido")
     return data
 
@@ -1153,6 +1208,9 @@ async def device(websocket: WebSocket, vehicle_id: int):
         while True:
             message = await receive_device(websocket, vehicle_id, link)
             started = monotonic()
+            reference = message.get("referencia")
+            if message["tipo"] == "siguiente" and type(reference) is int and 0 < reference <= 0xFFFFFFFF:
+                link.anchor_id, link.anchor_at = reference, started
             if event_sender.done() or event_writer.done():
                 event_sender.result() if event_sender.done() else event_writer.result()
             if message.get("tipo") in {"movimiento_ack", "movimiento_fin_ack"}:
@@ -1160,6 +1218,12 @@ async def device(websocket: WebSocket, vehicle_id: int):
                 if record:
                     acknowledgments.put_nowait(record)
                 link.event_ready.set()
+                continue
+            if message["tipo"] == "parada_evento_ack":
+                event = link.stop_event
+                if event and not link.stop_event_pending and (message.get("id"), message.get("nonce")) == event:
+                    link.stop_event = None
+                    acknowledgments.put_nowait((event,))
                 continue
             if message.get("tipo") == "latido_evento_ack":
                 if (link.event_capable and not link.event_verified and link.event_probe is not None
@@ -1206,7 +1270,7 @@ async def device(websocket: WebSocket, vehicle_id: int):
                 if link.stop_requested and (event := next_motion_event(vehicle_id, link)):
                     await websocket.send_json(event)
                 await websocket.send_json(result)
-            if link.event_capable and not link.event_verified and link.event_probe is None:
+            if link.event_capable:
                 link.event_ready.set()
             sent = monotonic()
             if message.get("tipo") == "siguiente" and sent - started >= SLOW_POLL_SECONDS:
