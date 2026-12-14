@@ -470,10 +470,16 @@ async def persist_device_events(vehicle_id, link, acknowledgments):
 def handle_panel(vehicle_id, cookie, message, panel=None):
     with Session() as db:
         person, session = resolve(db, cookie)
-        physical_owner(db, person, orders.lock_unit(db, vehicle_id))
+        op = message.get("tipo") if message is not None else None
+        if op in ("movimiento_renovar", "operacion_renovar"):
+            unit = db.get(Unit, vehicle_id)
+            if unit is None:
+                raise HTTPException(403, "Unidad no autorizada")
+        else:
+            unit = orders.lock_unit(db, vehicle_id)
+        physical_owner(db, person, unit)
         if message is None:
             return None
-        op = message.get("tipo")
         if op == "catalogo":
             rows = db.scalars(select(Command).where(
                 Command.id_vehiculo == vehicle_id, Command.activo == True,
@@ -1159,8 +1165,10 @@ async def device(websocket: WebSocket, vehicle_id: int):
                 if (link.event_capable and not link.event_verified and link.event_probe is not None
                         and message.get("id") == link.event_probe):
                     link.event_verified = True
-                    logger.info("Eventos WSS confirmados vehiculo=%d ida_vuelta_ms=%.0f",
-                                vehicle_id, (started - link.event_probe_at) * 1000)
+                    logging.getLogger("uvicorn.error").info(
+                        "Eventos WSS confirmados vehiculo=%d ida_vuelta_ms=%.0f",
+                        vehicle_id, (started - link.event_probe_at) * 1000,
+                    )
                 continue
             result = await run_in_threadpool(handle_device, vehicle_id, token, link, message)
             processed = monotonic()
