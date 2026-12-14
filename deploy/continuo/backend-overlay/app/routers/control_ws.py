@@ -422,15 +422,23 @@ def next_motion_event(vehicle_id, link):
 def acknowledge_motion_event(vehicle_id, link, message):
     with continuity_lock:
         move = link.continuous
+        cutoff = message["tipo"] == "movimiento_fin_ack" and message.get("corte_local") is True
+        sequence = message.get("secuencia")
         if (not link.event_capable or not move or not move.sequence
                 or message.get("id") != move.id or message.get("nonce") != move.nonce
-                or type(message.get("secuencia")) is not int or message["secuencia"] != move.sequence):
+                or type(sequence) is not int or sequence <= 0
+                or (sequence != move.sequence and not (cutoff and sequence == move.sequence - 1))):
             return None
         finishing = message["tipo"] == "movimiento_fin_ack"
         if finishing:
-            if not move.ending or move.finished_ack:
+            if (not move.ending and not cutoff) or move.finished_ack:
                 return None
             move.finished_ack = True
+            move.ending = True
+            move.end_sent = True
+            if cutoff:
+                revoke_device_operation(vehicle_id, link)
+                return move, finishing, cutoff
         if not finishing:
             if move.acknowledged == move.sequence:
                 return None
@@ -440,14 +448,14 @@ def acknowledge_motion_event(vehicle_id, link, message):
         return move, finishing
 
 
-def persist_motion_event(vehicle_id, link, move, finishing):
+def persist_motion_event(vehicle_id, link, move, finishing, cutoff=False):
     with Session() as db:
         row = db.get(Execution, move.id, with_for_update=True)
         changed = bool(row and (row.estado in CONTINUOUS_STATES if finishing else row.estado == CONTINUOUS_STATES[0]))
         if changed:
             timestamp = now()
             if finishing:
-                row.estado = "CONTINUO_FINALIZADO" if row.reportado else "CONTINUO_INTERRUMPIDO"
+                row.estado = "CONTINUO_FINALIZADO" if row.reportado and not cutoff else "CONTINUO_INTERRUMPIDO"
             else:
                 row.estado, row.creado, row.reportado = CONTINUOUS_STATES[1], timestamp, True
             row.actualizado = timestamp

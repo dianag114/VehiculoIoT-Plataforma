@@ -501,12 +501,13 @@ bool receiveContinuousMotion(JsonObjectConst reply, uint32_t receivedAt, bool pu
 
 bool sendMessage(JsonDocument &document, Phase nextPhase, bool tracked);
 
-bool sendMotionEventAck(const ContinuousMotion &motion, bool finished) {
+bool sendMotionEventAck(const ContinuousMotion &motion, bool finished, bool cutoff = false) {
   JsonDocument ack;
   ack["tipo"] = finished ? "movimiento_fin_ack" : "movimiento_ack";
   ack["id"] = motion.id;
   ack["nonce"] = motion.nonce;
   ack["secuencia"] = motion.sequence;
+  if (cutoff) ack["corte_local"] = true;
   return sendMessage(ack, phase, false);
 }
 
@@ -571,6 +572,9 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
     return;
   }
   if (motionEvents && kind == "fin_movimiento_evento") {
+    if (!continuous.active() && completedContinuous.active() &&
+        strcmp(reply["id"] | "", completedContinuous.id) == 0 &&
+        strcmp(reply["nonce"] | "", completedContinuous.nonce) == 0) return;
     if (!continuous.active() || strcmp(reply["id"] | "", continuous.id) ||
         strcmp(reply["nonce"] | "", continuous.nonce) ||
         !reply["secuencia"].is<uint32_t>() || reply["secuencia"].as<uint32_t>() != continuous.sequence) {
@@ -579,12 +583,16 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
     }
     const ContinuousMotion stopped = continuous;
     allOff();
+    completedContinuous = stopped;
     stopConfirmed = true;
     if (!sendMotionEventAck(stopped, true)) failLink("ERROR_ACK_DE_PARADA");
     return;
   }
   if (responseExpired(receivedAt)) return;
   if (motionEvents && kind == "movimiento_evento") {
+    if (!continuous.active() && completedContinuous.active() &&
+        strcmp(reply["id"] | "", completedContinuous.id) == 0 &&
+        strcmp(reply["nonce"] | "", completedContinuous.nonce) == 0) return;
     if ((phase != Phase::Idle && phase != Phase::AwaitOrder) ||
         !receiveContinuousMotion(reply, receivedAt, true) ||
         !sendMotionEventAck(continuous, false)) failLink("MOVIMIENTO_EVENTO_INVALIDO");
@@ -965,6 +973,15 @@ void setup() {
 
 void loop() {
   readConsole();
+  if (motionEvents && continuous.active() && pulseEnded && WiFi.status() == WL_CONNECTED) {
+    const ContinuousMotion stopped = continuous;
+    allOff();
+    completedContinuous = stopped;
+    revokeLocalSession();
+    armed = stopConfirmed = false;
+    if (!sendMotionEventAck(stopped, true, true)) failLink("ERROR_ACK_CORTE_LOCAL");
+    return;
+  }
   if (continuous.active() &&
       (pulseEnded || WiFi.status() != WL_CONNECTED ||
        deadlineReached(millis(), sessionDeadline) ||
