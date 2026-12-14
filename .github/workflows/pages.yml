@@ -1,0 +1,43 @@
+name: Publicar VehiculoIoT en GitHub Pages
+
+on:
+  push:
+    branches: [integracion-completa]
+    paths: ['.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/integracion-completa'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Preparar solo el sitio estático
+        run: |
+          mkdir _site
+          cp frontend/index.html _site/
+          cp -R frontend/assets _site/
+          test -s _site/index.html
+          test -s _site/assets/js/app.js
+          test -z "$(find _site -type l -print -quit)"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - name: Publicar en Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
