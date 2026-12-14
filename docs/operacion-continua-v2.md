@@ -6,6 +6,10 @@ La renovación usa el mismo mapa y la misma sesión exclusiva. El panel envía e
 
 Control físico exige asignación explícita de una unidad privada ESP8266 activa a la cuenta. El administrador conserva su rol. `/api/me`, el modo de control y WSS consultan la misma regla. El consentimiento presencial y la exclusión por unidad siguen vigentes.
 
+En la exportación verificada, `admin_unidades.owner_id` admite cuentas de ambos roles y `admin_asignaciones` registra la asignación. El router de inventario y el panel de esa exportación no ofrecen una operación para cambiar el titular. Verifica la asignación por el canal autorizado de aprovisionamiento. El consentimiento de soporte permite monitoreo y no concede control.
+
+Para repetir la prueba aislada de la fuente recuperada, usa `python -B tests/verify-recovered-backend.py RUTA_PRIVADA_EXPORTACION` con las dependencias del backend y HTTPX. La prueba prepara una copia temporal, importa el backend completo y usa SQLite en memoria y un dispositivo simulado.
+
 El instalador genera los cambios de identidad y cola sobre el código activo. Si la forma de `identity`, `me` o `accept_order` difiere, se detiene antes de cambiar el servicio. En ese caso exporta únicamente los módulos necesarios, comparte una copia redactada y prueba la integración antes de instalarla.
 
 ## Dos aprobaciones explícitas

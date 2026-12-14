@@ -1,10 +1,41 @@
 const assert = require('node:assert/strict');
-const { mkdir } = require('node:fs/promises');
-const { join } = require('node:path');
+const { mkdir, readFile, realpath } = require('node:fs/promises');
+const { extname, join, resolve, sep } = require('node:path');
 const { chromium } = require('playwright');
 
 const base = process.env.PREVIEW_URL || 'http://127.0.0.1:3000/';
 const evidence = process.env.EVIDENCE_DIR || 'test-results';
+const offline = process.env.UI_TEST_OFFLINE === '1';
+const frontend = resolve(__dirname, '../frontend');
+const origin = new URL(base).origin;
+const contentTypes = {
+  '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript',
+  '.woff2': 'font/woff2', '.png': 'image/png', '.webp': 'image/webp',
+};
+const fixtures = {
+  '/api/catalogo': { modelos: [], exhibicion: [], prueba_fisica_habilitada: false },
+  '/backend-health': { api: 'disponible', rds: 'conectado' },
+};
+if (offline && process.env.REQUIRE_LIVE_CATALOG === '1') {
+  throw new Error('UI_TEST_OFFLINE no se puede combinar con REQUIRE_LIVE_CATALOG.');
+}
+
+async function serveOffline(route) {
+  const url = new URL(route.request().url());
+  if (url.origin !== origin) return route.abort();
+  const pathname = decodeURIComponent(url.pathname);
+  if (Object.hasOwn(fixtures, pathname)) return route.fulfill({ json: fixtures[pathname] });
+  if (pathname !== '/' && !pathname.startsWith('/assets/')) return route.fulfill({ status: 404 });
+  if (pathname.split('/').some(part => part.startsWith('.'))) return route.fulfill({ status: 404 });
+  try {
+    const file = await realpath(resolve(frontend, pathname === '/' ? 'index.html' : pathname.slice(1)));
+    if (!file.startsWith(frontend + sep)) return route.fulfill({ status: 404 });
+    return route.fulfill({ contentType: contentTypes[extname(file)] || 'application/octet-stream',
+      body: await readFile(file) });
+  } catch {
+    return route.fulfill({ status: 404 });
+  }
+}
 const viewports = {
   escritorio: { width: 1440, height: 900 },
   tablet: { width: 820, height: 1180 },
@@ -13,6 +44,7 @@ const viewports = {
 
 async function verifyPublicFlow(browser, name, viewport) {
   const page = await browser.newPage({ viewport });
+  if (offline) await page.route('**/*', serveOffline);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(base, { waitUntil: 'networkidle' });
@@ -52,7 +84,7 @@ async function verifyPublicFlow(browser, name, viewport) {
     if (catalog.prueba_fisica_habilitada === false && catalog.exhibicion?.length) {
       assert.equal(await page.locator('#exhibition-status').textContent(), 'La prueba física está deshabilitada.');
     }
-    console.log('APROBADA', name, 'carga del catálogo real');
+    console.log('APROBADA', name, offline ? 'carga del catálogo simulado' : 'carga del catálogo real');
   }
   await page.waitForFunction(() => document.querySelector('#api-status').textContent !== 'Verificando');
   const db = await page.locator('#db-status').textContent();
