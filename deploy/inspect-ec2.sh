@@ -62,7 +62,7 @@ for name in ("IOT_WSS_CONTROL_ENABLED", "IOT_SIMULATION_ENABLED", "IOT_PHYSICAL_
     value = entries.get(name)
     print(f"  {name}: {value if value in ('0', '1') else 'no definido o inválido'}")
 
-for name in ("IOT_PHYSICAL_MOVEMENT_CODES", "IOT_WSS_CONTINUOUS_CODES"):
+for name in ("IOT_PHYSICAL_MOVEMENT_CODES", "IOT_WSS_CONTINUOUS_CODES", "IOT_WSS_PULSE_CODES"):
     value = entries.get(name, "")
     codes = [part.strip() for part in value.split(",")]
     valid = value and all(code.isascii() and code.isdecimal() and len(code) <= 2 for code in codes)

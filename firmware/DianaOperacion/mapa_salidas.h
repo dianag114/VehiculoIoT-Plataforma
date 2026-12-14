@@ -22,6 +22,10 @@ constexpr uint8_t movementMask(int code) {
   return movementOutput(code) < 0 ? 0 : 1U << movementOutput(code);
 }
 
+constexpr uint32_t boundedMotorDuration(uint32_t requested, uint32_t limit, uint32_t elapsed = 0) {
+  return elapsed >= limit ? 0 : (requested < limit - elapsed ? requested : limit - elapsed);
+}
+
 constexpr bool accessoryCommand(int code) {
   return code == 12 || code == 13 || code == 14 || code == 15;
 }

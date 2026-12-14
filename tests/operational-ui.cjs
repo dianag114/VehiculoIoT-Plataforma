@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { mkdir, readFile } = require('node:fs/promises');
-const { resolve, extname } = require('node:path');
+const { resolve, extname, sep } = require('node:path');
 const { chromium } = require('playwright');
 
 // Todo el tráfico de esta prueba se intercepta. Las cuentas y los registros de
@@ -48,6 +48,7 @@ async function verifyRole(browser, role, bankFixture = false) {
         estado_control: { tipo, id_vehiculo: fixtureId, autenticado: true, conectado: true,
           mapa_compatible: true, banco_configurado: !continuous, banco_disponible: !continuous, liberacion_normal: continuous,
           operacion_autorizada: false, movimientos_fisicos: continuous ? [1] : [], accesorios_dispositivo: [],
+          pulsos_fisicos: [], pulsos_banco: continuous ? [] : [1],
           continuo_configurado: continuous, movimientos_continuos_configurados: continuous ? [1] : [],
           movimientos_continuos: continuous ? [1] : [] },
         catalogo: { tipo, mapa_fisico: 'diana-74hc595-v2', comandos: [
@@ -77,7 +78,7 @@ async function verifyRole(browser, role, bankFixture = false) {
     if (url.origin !== host) return route.abort();
     if (path.startsWith('/plataforma/')) {
       const file = resolve(frontend, decodeURIComponent(path.slice('/plataforma/'.length)) || 'index.html');
-      if (!file.startsWith(frontend + '/')) return route.abort();
+      if (!file.startsWith(frontend + sep)) return route.abort();
       try {
         return await route.fulfill({ body: await readFile(file), contentType: mime[extname(file)] });
       } catch {
@@ -97,12 +98,13 @@ async function verifyRole(browser, role, bankFixture = false) {
     if (path === '/api/me') {
       authReads += 1;
       return active ? json(200, { rol: role, nombre: 'Cuenta de prueba', csrf: 'csrf-fixture',
-        unidades_control: [fixtureId], control_habilitado: true }) : json(401, { detail: 'Sesión vencida' });
+        unidades_control: bankFixture ? [fixtureId] : [], control_habilitado: Boolean(bankFixture) }) : json(401, { detail: 'Sesión vencida' });
     }
     const responses = {
       '/health': { api: 'disponible', rds: 'conectado' },
       '/api/control/modo': bankFixture ? { modo: 'wss', mapa_fisico: 'diana-74hc595-v2',
         movimiento_habilitado: continuous, parada_habilitada: true, banco_vehiculo: continuous ? null : fixtureId,
+        control_habilitado: true, unidades_control: [fixtureId],
         movimientos_fisicos: continuous ? [1] : [], continuo_configurado: continuous,
         movimientos_continuos_configurados: continuous ? [1] : [], movimientos_continuos: continuous ? [1] : [] } : { modo: 'REAL' },
       '/api/catalogo': { modelos: [] },
@@ -293,7 +295,7 @@ async function verifyRole(browser, role, bankFixture = false) {
 
 (async () => {
   if (process.env.OPERATIONAL_EVIDENCE_DIR) await mkdir(process.env.OPERATIONAL_EVIDENCE_DIR, { recursive: true });
-  for (const [role, bank] of [['ADMINISTRADOR', false], ['USUARIO', false], ['USUARIO', true], ['USUARIO', 'continuo']]) {
+  for (const [role, bank] of [['ADMINISTRADOR', false], ['ADMINISTRADOR', 'continuo'], ['USUARIO', false], ['USUARIO', true], ['USUARIO', 'continuo']]) {
     const browser = await chromium.launch({
       executablePath: process.env.CHROMIUM_PATH || undefined,
       args: ['--no-sandbox', '--enable-unsafe-swiftshader'],

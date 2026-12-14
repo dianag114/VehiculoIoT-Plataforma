@@ -98,7 +98,7 @@ const bank = mountBank({
   eligible: () => !virtualMode && eligible() && hasBankContract(releaseConfiguration, selected?.id_vehiculo),
   ready: () => deviceControl?.banco_disponible === true && deviceReady && commands.has(9) && stopAvailable() && !transition && !stopOrder && !armed && !arming && !preview && !virtualMode && !document.hidden &&
     releaseConfiguration?.banco_vehiculo === Number(selected.id_vehiculo),
-  allowsCode: code => commands.has(code),
+  allowsCode: code => commands.has(code) && deviceControl?.pulsos_banco?.includes(code),
   vehicleId: () => selected?.id_vehiculo,
   pulse(code, stopId, onReceipt) {
     ++physicalSequence;
@@ -159,15 +159,23 @@ function rows(target, items, fields) {
   }));
 }
 
+function assignedUnit(profile, unit) {
+  return Boolean(unit && Array.isArray(profile?.unidades_control) &&
+    profile.unidades_control.some(id => Number(id) === Number(unit.id_vehiculo)));
+}
+
+function grantsUnit(profile, unit) {
+  return profile?.control_habilitado === true && assignedUnit(profile, unit);
+}
+
 function eligible() {
-  return !lockedSession && !monitorForbidden && operationOrigin && serverAllowsReal && selected && user?.rol === 'USUARIO' &&
-    user.control_habilitado === true && Array.isArray(user.unidades_control) &&
-    user.unidades_control.some(id => Number(id) === Number(selected.id_vehiculo));
+  return !lockedSession && !monitorForbidden && operationOrigin && serverAllowsReal &&
+    grantsUnit(user, selected) && grantsUnit(releaseConfiguration, selected);
 }
 
 function ready() {
   return !preview && !virtualMode && !bank.inProgress() && hasVerifiedSafetyContract(releaseConfiguration) && eligible() && deviceReady && deviceControl?.mapa_compatible === true &&
-    deviceControl.liberacion_normal === true && deviceControl.movimientos_fisicos?.length > 0 && channel?.isReady() && commands.has(9) &&
+    deviceControl.liberacion_normal === true && deviceControl.movimientos_fisicos?.some(physicalCodeAllowed) && channel?.isReady() && commands.has(9) &&
     typeof user.csrf === 'string' && Boolean(user.csrf) && !document.hidden && document.hasFocus();
 }
 
@@ -191,18 +199,23 @@ function refreshControls() {
     armed ? 'Habilitado' : bankConfigured ? 'Banco de pruebas' : 'Bloqueado';
   const blockers = [];
   if (!selected) blockers.push('Selecciona una unidad');
-  else if (!eligible()) blockers.push('Necesitas una sesión de operador asignada a esta unidad y control WSS habilitado');
+  else if (!assignedUnit(user, selected)) blockers.push('Tu cuenta no tiene asignación física para esta unidad');
+  else if (!eligible()) blockers.push('El servidor no autoriza el control WSS para esta unidad');
   else if (!channel?.isReady()) blockers.push('Canal de control sin conexión. Cierra otros paneles de control e inténtalo de nuevo');
   else if (!deviceControl) blockers.push('FastAPI aún no confirmó la identidad y el mapa del ESP8266');
   else if (!deviceControl.conectado) blockers.push('ESP8266 desconectado del servidor');
   else if (!deviceControl.mapa_compatible) blockers.push('ESP8266 autenticado con mapa físico incompatible');
   else if (!commands.has(9)) blockers.push('DETENER falta en el catálogo físico autorizado');
-  if (bankConfigured) blockers.push('Encendido bloqueado durante el banco. Usa DETENER y abre Banco de pruebas');
+  if (bankConfigured) blockers.push(deviceControl && !deviceControl.pulsos_banco?.length
+    ? 'Banco sin salidas con límite de pulso verificado'
+    : 'Encendido bloqueado durante el banco. Usa DETENER y abre Banco de pruebas');
   else if (!hasVerifiedSafetyContract(releaseConfiguration)) blockers.push('El servidor no ha liberado la operación normal');
-  else if (deviceControl && !deviceControl.movimientos_fisicos?.length) blockers.push('El servidor no ha habilitado códigos físicos para esta unidad');
+  else if (deviceControl && !deviceControl.movimientos_fisicos?.some(physicalCodeAllowed))
+    blockers.push('La unidad no anuncia una salida disponible con el perfil aprobado');
   notice(virtualMode || preview ?
-    (bankConfigured ? 'Demostración activa. Sal para abrir el banco de la unidad.' : 'Demostración activa.') :
-    user?.rol === 'ADMINISTRADOR' ? 'Administración: la operación física requiere iniciar sesión como operador asignado.' :
+    (bankConfigured ? 'Demostración activa. Sal para abrir el banco de la unidad.' :
+      ['ADMINISTRADOR', 'USUARIO'].includes(user?.rol) && blockers.length
+        ? 'Demostración activa · ' + blockers[0] + '.' : 'Demostración activa.') :
     armed ? 'Control habilitado.' : arming && armingStatus ? armingStatus :
     blockers.length ? blockers.join(' · ') + '.' : lastSafetyStop ?? 'Control desarmado.');
   const capability = deviceControl;
@@ -212,7 +225,8 @@ function refreshControls() {
     'ESP8266: conectado y autenticado · mapa compatible · ' +
     (capability.operacion_autorizada ? 'sesión física autorizada' :
       capability.banco_disponible ? 'disponible para banco' :
-      capability.liberacion_normal && capability.movimientos_fisicos?.length ? 'listo para solicitar autorización' :
+      capability.liberacion_normal && capability.movimientos_fisicos?.some(physicalCodeAllowed)
+        ? 'pendiente de consentimiento presencial' :
       'operación física bloqueada');
   $('physical-capabilities').textContent = !capability?.mapa_compatible ? '' :
     ['Luz', 'Música'].map((label, index) => {
@@ -354,9 +368,7 @@ async function verifyAccess(checkUnits = false) {
         expireSession();
         return false;
       }
-      if ((armed || physicalNeedsStop) && selected && (profile.control_habilitado !== true ||
-          !Array.isArray(profile.unidades_control) ||
-          !profile.unidades_control.some(id => Number(id) === Number(selected.id_vehiculo)))) {
+      if ((armed || arming || physicalNeedsStop) && !grantsUnit(profile, selected)) {
         void emergencyStop();
         deactivateMethod();
       }
@@ -861,7 +873,9 @@ function canUseContinuous(code) {
 
 function physicalCodeAllowed(code) {
   const allowed = releaseConfiguration?.movimientos_fisicos;
-  return hasCabinMapping() && Array.isArray(allowed) && allowed.includes(code);
+  return hasCabinMapping() && Array.isArray(allowed) && allowed.includes(code) &&
+    (isAccessoryCode(code) || (requiresContinuous(code) ? canUseContinuous(code) :
+      deviceControl?.pulsos_fisicos?.includes(code)));
 }
 
 function settleContinuousInput(input, safeToContinue) {
@@ -1222,7 +1236,7 @@ async function startSession(profile) {
     const configuration = await api.mode().catch(() => null);
     releaseConfiguration = configuration;
     serverAllowsReal = configuration?.modo === 'wss';
-    setVirtualMode(user.rol === 'ADMINISTRADOR' ||
+    setVirtualMode(!configuration?.control_habilitado ||
       (!hasVerifiedSafetyContract(configuration) && !hasBankContract(configuration)));
     await loadUnits();
   } catch (error) {
@@ -1354,7 +1368,7 @@ $('stop').addEventListener('click', () => {
 });
 $('virtual-mode').addEventListener('click', async () => {
   if ($('virtual-mode').disabled) return;
-  if (!virtualMode || user?.rol !== 'USUARIO') {
+  if (!virtualMode || !user) {
     setVirtualMode(!virtualMode);
     return;
   }

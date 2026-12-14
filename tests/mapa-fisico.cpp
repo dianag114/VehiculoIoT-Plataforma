@@ -11,3 +11,9 @@ static_assert(accessoryCommand(12) && accessoryCommand(13) &&
 static_assert(movementMask(12) == 0 && movementMask(13) == 0 &&
               movementMask(14) == 0 && movementMask(15) == 0, "Accesorios fuera del registro");
 static_assert(movementMask(-1) == 0 && movementMask(16) == 0, "Fuera de catálogo");
+
+static_assert(boundedMotorDuration(80, 0) == 0, "Salida sin medición bloqueada");
+static_assert(boundedMotorDuration(60, 47) == 47, "Pulso limitado por la salida");
+static_assert(boundedMotorDuration(850, 600, 580) == 20, "Renovación no extiende el límite total");
+static_assert(boundedMotorDuration(850, 600, 600) == 0, "Renovación al vencer rechazada");
+static_assert(boundedMotorDuration(850, 600, 700) == 0, "Renovación vencida no desborda");

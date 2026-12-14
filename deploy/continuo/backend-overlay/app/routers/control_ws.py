@@ -17,9 +17,9 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
-from app.access.db import Session
+from app.access.db import Session, get_db
 from app.access.models import Command, Device, Execution, State, Unit, Vehicle, now
-from app.access.permissions import physical_owner
+from app.access.physical_control import ROLES, physical_owner, physical_unit_ids, physical_wss_enabled as enabled
 from app.access.security import COOKIE, current, digest, resolve
 from app.routers.websocket import notify_monitor, trusted_origin
 from app.services import simulation as orders
@@ -100,6 +100,7 @@ class DeviceLink:
     local_operation_id: str | None = None
     local_operation_until: float = 0.0
     continuous_codes: tuple = ()
+    pulse_limits: dict = field(default_factory=dict)
     continuous: ContinuousMovement | None = None
     event_capable: bool = False
     event_verified: bool = False
@@ -115,10 +116,6 @@ class DeviceLink:
     stop_event_pending: bool = False
     anchor_id: int = 0
     anchor_at: float = 0.0
-
-
-def enabled():
-    return os.getenv("IOT_WSS_CONTROL_ENABLED") == "1" and os.getenv("IOT_SIMULATION_ENABLED") != "1"
 
 
 def physical_release_validated():
@@ -143,17 +140,20 @@ def physical_codes_for(vehicle_id):
 
 
 @router.get("/api/control/modo")
-def control_mode(person=Depends(current)):
-    if not enabled() or person.role != "USUARIO":
+def control_mode(person=Depends(current), db=Depends(get_db)):
+    if not enabled() or person.role not in ROLES:
         raise HTTPException(404, "Control WSS no disponible")
-    return {"modo": "wss", "parada_habilitada": True,
+    units = physical_unit_ids(db, person)
+    return {"modo": "wss", "parada_habilitada": bool(units),
+            "control_habilitado": bool(units), "unidades_control": units,
             "movimiento_habilitado": physical_release_validated(),
             "mapa_fisico": PHYSICAL_MAP,
-            "movimientos_fisicos": list(physical_codes_for(BANK_VEHICLE)),
+            "movimientos_fisicos": list(physical_codes_for(BANK_VEHICLE)) if BANK_VEHICLE in units else [],
+            "pulsos_fisicos": list(pulse_codes_for(BANK_VEHICLE)) if BANK_VEHICLE in units else [],
             "continuo_configurado": os.getenv("IOT_WSS_CONTINUOUS_ENABLED") == "1",
-            "movimientos_continuos_configurados": list(configured_continuous_codes()),
-            "movimientos_continuos": list(continuous_codes(devices.get(1))),
-            "banco_vehiculo": None if physical_release_validated() else BANK_VEHICLE}
+            "movimientos_continuos_configurados": list(configured_continuous_codes()) if BANK_VEHICLE in units else [],
+            "movimientos_continuos": list(continuous_codes(devices.get(BANK_VEHICLE))) if BANK_VEHICLE in units else [],
+            "banco_vehiculo": BANK_VEHICLE if BANK_VEHICLE in units and not physical_release_validated() else None}
 
 
 def device_control_status(vehicle_id, panel):
@@ -173,6 +173,8 @@ def device_control_status(vehicle_id, panel):
         "liberacion_normal": physical_release_validated(),
         "operacion_autorizada": operation_authorized(vehicle_id, panel),
         "movimientos_fisicos": list(physical_codes_for(vehicle_id)),
+        "pulsos_fisicos": list(pulse_codes_for(vehicle_id)),
+        "pulsos_banco": list(pulse_codes_for(vehicle_id, bank=True)) if bank else [],
         "accesorios_dispositivo": list(link.accessory_codes) if compatible else [],
         "continuo_configurado": os.getenv("IOT_WSS_CONTINUOUS_ENABLED") == "1",
         "movimientos_continuos_configurados": list(configured_continuous_codes()),
@@ -196,9 +198,37 @@ def physical_command(db, vehicle_id, command_id):
     return cmd
 
 
+def pulse_codes_for(vehicle_id, bank=False):
+    if bank:
+        return tuple(code for code in CONTINUOUS_CODES if pulse_limit(vehicle_id, code, bank=True))
+    return tuple(code for code in CONTINUOUS_CODES if pulse_limit(vehicle_id, code))
+
+
+def pulse_limit(vehicle_id, code, bank=False):
+    link = devices.get(vehicle_id)
+    if (vehicle_id != BANK_VEHICLE or not link or not link.registered or not link.physical_map_ok
+            or not device_is_online(vehicle_id) or code not in CONTINUOUS_CODES):
+        return 0
+    if not bank:
+        configured = {value.strip() for value in os.getenv("IOT_WSS_PULSE_CODES", "").split(",")}
+        if (not configured <= {str(item) for item in CONTINUOUS_CODES}
+                or str(code) not in configured or code not in physical_movement_codes()):
+            return 0
+    limit = link.pulse_limits.get(str(code))
+    return limit if type(limit) is int and 0 < limit <= 200 else 0
+
+
+def pulse_command(db, vehicle_id, command_id):
+    cmd = physical_command(db, vehicle_id, command_id)
+    code = logical_catalog_code(cmd.codigo, cmd.nombre)
+    if code in CONTINUOUS_CODES and not pulse_limit(vehicle_id, code):
+        raise HTTPException(403, "Pulso ordinario sin límite físico validado")
+    return cmd
+
+
 def bank_command(db, vehicle_id, command_id):
     cmd = catalog_command(db, vehicle_id, command_id)
-    if vehicle_id != BANK_VEHICLE or physical_release_validated() or logical_catalog_code(cmd.codigo, cmd.nombre) not in CONTINUOUS_CODES or not getattr(devices.get(vehicle_id), "physical_map_ok", False):
+    if physical_release_validated() or not pulse_limit(vehicle_id, logical_catalog_code(cmd.codigo, cmd.nombre), bank=True):
         raise HTTPException(403, "Pulso de banco no autorizado")
     return cmd
 
@@ -594,17 +624,24 @@ def persist_stop_event(vehicle_id, link, event):
         return True
 
 
+class PanelAccessDenied(HTTPException):
+    pass
+
+
 def handle_panel(vehicle_id, cookie, message, panel=None):
     with Session() as db:
-        person, session = resolve(db, cookie)
         op = message.get("tipo") if message is not None else None
-        if op in ("movimiento_renovar", "movimiento_fin", "operacion_renovar", "estado_control"):
-            unit = db.get(Unit, vehicle_id)
-            if unit is None:
-                raise HTTPException(403, "Unidad no autorizada")
-        else:
-            unit = orders.lock_unit(db, vehicle_id)
-        physical_owner(db, person, unit)
+        try:
+            person, session = resolve(db, cookie)
+            if op in ("movimiento_renovar", "movimiento_fin", "operacion_renovar", "estado_control"):
+                unit = db.get(Unit, vehicle_id)
+                if unit is None:
+                    raise HTTPException(403, "Unidad no autorizada")
+            else:
+                unit = orders.lock_unit(db, vehicle_id)
+            physical_owner(db, person, unit)
+        except HTTPException as error:
+            raise PanelAccessDenied(error.status_code, error.detail) from error
         if message is None:
             return None
         if op in {"catalogo", "orden", "banco_pulso", "movimiento_inicio", "movimiento_renovar"} and message.get("mapa_fisico") != PHYSICAL_MAP:
@@ -698,7 +735,8 @@ def handle_panel(vehicle_id, cookie, message, panel=None):
                 if len(candidates) != 1:
                     raise HTTPException(409, "Comando de banco no disponible o ambiguo")
                 body = orders.Order(id_comando=candidates[0].id_comando, clave=BANK_PREFIX + stop_id)
-                result = orders.accept_order(vehicle_id, body, person, db, validate_command=bank_command)
+                result = orders.accept_order(vehicle_id, body, person, db, validate_command=bank_command,
+                                             validate_owner=physical_owner)
                 return view(result)
             if op == "orden":
                 operation_id = message.get("operation_id")
@@ -730,7 +768,8 @@ def handle_panel(vehicle_id, cookie, message, panel=None):
             key = base_key if modality is None else base_key + ":" + modality
             result = orders.accept_order(
                 vehicle_id, body.model_copy(update={"clave": key}), person, db,
-                validate_command=physical_command, equivalent_keys=tuple(k for k in variants if k != key),
+                validate_command=pulse_command, equivalent_keys=tuple(k for k in variants if k != key),
+                validate_owner=physical_owner,
             )
             if panel is not None:
                 if op == "detener":
@@ -758,7 +797,8 @@ def handle_panel(vehicle_id, cookie, message, panel=None):
                 raise HTTPException(404, "Orden no disponible")
             if row.estado in orders.PENDING:
                 expire_physical_order(row, now())
-            response = view(orders.order_status(vehicle_id, key, person, db))
+            db.commit()
+            response = {"tipo": "estado", "id": row.id, "estado": row.estado, "confirmado": bool(row.reportado)}
             if response["estado"] == "CONFIRMADO" and response["confirmado"]:
                 response["latencia_orden_ack_ms"] = round((row.actualizado - row.creado).total_seconds() * 1000)
             return response
@@ -771,6 +811,8 @@ def handle_device(vehicle_id, token, link, message):
         if polling:
             has_pending = poll_has_pending(db, vehicle_id, token)
             link.physical_map_ok = message.get("mapa_fisico") == PHYSICAL_MAP
+            declared_pulses = message.get("pulsos_ms")
+            link.pulse_limits = declared_pulses if link.physical_map_ok and isinstance(declared_pulses, dict) else {}
             accessories = message.get("accesorios")
             link.accessory_codes = tuple(code for code in ACCESSORY_CODES if code in accessories
                                          ) if link.physical_map_ok and isinstance(accessories, list) else ()
@@ -866,7 +908,7 @@ def handle_device(vehicle_id, token, link, message):
                         raise HTTPException(409, "Pulso de banco sin canal activo")
                     cmd = bank_command(db, vehicle_id, row.command_id)
                 else:
-                    cmd = physical_command(db, vehicle_id, row.command_id)
+                    cmd = pulse_command(db, vehicle_id, row.command_id)
                     if logical_catalog_code(cmd.codigo, cmd.nombre) != 9:
                         normal_panel = control_links.get(vehicle_id)
                         if (not operation_authorized(vehicle_id, normal_panel) or
@@ -877,13 +919,19 @@ def handle_device(vehicle_id, token, link, message):
                 row.actualizado = now()
                 db.commit()
                 return {"tipo": "sin_orden"}
+            code = logical_catalog_code(cmd.codigo, cmd.nombre)
+            duration = pulse_limit(vehicle_id, code, bank=bank) if code in CONTINUOUS_CODES else 0
+            if code in CONTINUOUS_CODES and not duration:
+                row.estado, row.actualizado = "CANCELADO_PERMISO", now()
+                db.commit()
+                return {"tipo": "sin_orden"}
             timestamp = now()
             if expire_physical_order(row, timestamp):
                 db.commit()
                 return {"tipo": "sin_orden"}
             row.estado = "ENVIADO"
             row.actualizado = timestamp
-            order_id, nonce, code = row.id, secrets.token_hex(16), logical_catalog_code(cmd.codigo, cmd.nombre)
+            order_id, nonce = row.id, secrets.token_hex(16)
             db.commit()
             link.order_id, link.nonce = order_id, nonce
             link.bank_panel = panel
@@ -895,7 +943,7 @@ def handle_device(vehicle_id, token, link, message):
                 "id": order_id,
                 "nonce": nonce,
                 "codigo": code,
-                "duracion_ms": 0 if code == 9 or code in ACCESSORY_CODES else 200,
+                "duracion_ms": duration,
             }
 
             if code == 9:
@@ -1238,6 +1286,9 @@ async def control(websocket: WebSocket, vehicle_id: int):
             request_started = monotonic()
             try:
                 result = await run_in_threadpool(handle_panel, vehicle_id, cookie, message, panel)
+            except PanelAccessDenied:
+                await websocket.close(code=1008)
+                return
             except HTTPException as error:
                 result = {"tipo": "error", "detalle": error.detail, "status": error.status_code}
                 if message.get("tipo") == "movimiento_inicio":

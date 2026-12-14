@@ -122,6 +122,19 @@ static_assert(
     continuousMotorLimits[4] <= INT32_MAX && continuousMotorLimits[5] <= INT32_MAX &&
     continuousMotorLimits[6] <= INT32_MAX && continuousMotorLimits[7] <= INT32_MAX,
     "Los límites de motor deben caber en el intervalo seguro de millis().");
+#ifndef IOT_PULSE_MOTOR_LIMITS_MS
+#define IOT_PULSE_MOTOR_LIMITS_MS 0, 0, 0, 0, 0, 0, 0, 0
+#endif
+constexpr uint32_t pulseMotorLimits[] = { IOT_PULSE_MOTOR_LIMITS_MS };
+static_assert(sizeof(pulseMotorLimits) / sizeof(pulseMotorLimits[0]) == 8,
+              "Configura un límite de pulso por cada salida.");
+static_assert(
+    pulseMotorLimits[0] <= MAX_PULSE_MS && pulseMotorLimits[1] <= MAX_PULSE_MS &&
+    pulseMotorLimits[2] <= MAX_PULSE_MS && pulseMotorLimits[3] <= MAX_PULSE_MS &&
+    pulseMotorLimits[4] <= MAX_PULSE_MS && pulseMotorLimits[5] <= MAX_PULSE_MS &&
+    pulseMotorLimits[6] <= MAX_PULSE_MS && pulseMotorLimits[7] <= MAX_PULSE_MS,
+    "Los pulsos deben respetar el máximo del protocolo.");
+
 constexpr uint32_t MAX_RENEWAL_MS = 1000;
 
 struct ContinuousMotion {
@@ -523,8 +536,8 @@ bool receiveContinuousMotion(JsonObjectConst reply, uint32_t receivedAt, bool pu
         strcmp(continuous.id, id.c_str()) || strcmp(continuous.nonce, nonce.c_str()) ||
         revision <= continuous.sequence) return false;
     const uint32_t elapsed = receivedAt - continuous.started;
-    if (elapsed >= limit) return false;
-    duration = min(duration, limit - elapsed);
+    duration = boundedMotorDuration(duration, limit, elapsed);
+    if (!duration) return false;
   } else {
     if (!stopConfirmed || revision != 1) return false;
     for (const auto &recent : recentOrders) {
@@ -538,7 +551,7 @@ bool receiveContinuousMotion(JsonObjectConst reply, uint32_t receivedAt, bool pu
     continuous.started = receivedAt;
     continuous.code = command;
     stopConfirmed = false;
-    duration = min(duration, limit);
+    duration = boundedMotorDuration(duration, limit);
   }
 
   operationDeadline = receivedAt + authorization.as<uint32_t>() - transit;
@@ -901,8 +914,8 @@ void handleOrder() {
     return;
   }
 
-  if (!movementMask(order.code) || order.duration == 0 ||
-      order.duration > MAX_PULSE_MS ||
+  const int output = movementOutput(order.code);
+  if (output < 0 || order.duration == 0 || order.duration != boundedMotorDuration(order.duration, pulseMotorLimits[output]) ||
       (order.operationMode
         ? !hasValidOperationAuthorization()
         : (!armed || deadlineReached(millis(), armDeadline)))) {
@@ -1169,10 +1182,17 @@ void loop() {
       }
     }
     JsonArray capabilities;
+    JsonObject pulses;
     for (int code : {1, 2, 3, 4, 5, 6, 10, 11}) {
-      if (!continuousMotorLimits[movementOutput(code)]) continue;
-      if (capabilities.isNull()) capabilities = request["continuo"].to<JsonArray>();
-      capabilities.add(code);
+      const int output = movementOutput(code);
+      if (pulseMotorLimits[output]) {
+        if (pulses.isNull()) pulses = request["pulsos_ms"].to<JsonObject>();
+        pulses[String(code)] = pulseMotorLimits[output];
+      }
+      if (continuousMotorLimits[output]) {
+        if (capabilities.isNull()) capabilities = request["continuo"].to<JsonArray>();
+        capabilities.add(code);
+      }
     }
     if (!motionEvents && !capabilities.isNull() && sessionRequested) nextPoll = now + 150;
 
