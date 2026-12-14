@@ -102,6 +102,7 @@ class DeviceLink:
     bank_panel: ControlLink | None = None
     normal_panel: ControlLink | None = None
     operation_capable: bool = False
+    local_consent: str | None = None
     connection_id: str = field(
         default_factory=lambda: secrets.token_hex(16)
     )
@@ -133,12 +134,22 @@ def physical_release_validated():
     return os.getenv("IOT_PHYSICAL_RELEASE_VALIDATED") == "1"
 
 
+def physical_movement_codes():
+    if not physical_release_validated():
+        return ()
+    configured = {value.strip() for value in os.getenv("IOT_PHYSICAL_MOVEMENT_CODES", "1,2").split(",")}
+    if not configured <= {str(code) for code in CONTINUOUS_CODES}:
+        return ()
+    return tuple(code for code in CONTINUOUS_CODES if str(code) in configured)
+
+
 @router.get("/api/control/modo")
 def control_mode(person=Depends(current)):
     if not enabled() or person.role != "USUARIO":
         raise HTTPException(404, "Control WSS no disponible")
     return {"modo": "wss", "parada_habilitada": True,
             "movimiento_habilitado": physical_release_validated(),
+            "movimientos_fisicos": list(physical_movement_codes()),
             "continuo_configurado": os.getenv("IOT_WSS_CONTINUOUS_ENABLED") == "1",
             "movimientos_continuos_configurados": list(configured_continuous_codes()),
             "movimientos_continuos": list(continuous_codes(devices.get(1))),
@@ -155,8 +166,8 @@ def catalog_command(db, vehicle_id, command_id):
 
 def physical_command(db, vehicle_id, command_id):
     cmd = catalog_command(db, vehicle_id, command_id)
-    if cmd.codigo != 9 and not physical_release_validated():
-        raise HTTPException(403, "Movimiento pendiente de validación física")
+    if cmd.codigo != 9 and cmd.codigo not in physical_movement_codes():
+        raise HTTPException(403, "Este canal está pendiente de validación física")
     return cmd
 
 
@@ -244,7 +255,7 @@ def configured_continuous_codes():
     configured = {code.strip() for code in os.getenv("IOT_WSS_CONTINUOUS_CODES", "1,2").split(",")}
     if not configured <= {str(code) for code in CONTINUOUS_CODES}:
         return ()
-    return tuple(code for code in CONTINUOUS_CODES if str(code) in configured)
+    return tuple(code for code in physical_movement_codes() if str(code) in configured)
 
 
 def continuous_codes(link):
@@ -726,6 +737,7 @@ def handle_device(vehicle_id, token, link, message):
             has_pending = poll_has_pending(db, vehicle_id, token)
             protocol = message.get("protocolo")
             link.operation_capable = type(protocol) is int and protocol in (2, 3)
+            link.local_consent = "flash" if message.get("consentimiento_local") == "flash" else None
             link.event_capable = type(protocol) is int and protocol == 3
             cancel_unsent_motion_event(db, vehicle_id, link)
 
@@ -947,6 +959,7 @@ def request_operation(vehicle_id, panel):
     return {
         "tipo": "operacion_pendiente",
         "challenge": panel.challenge,
+        "consentimiento_local": link.local_consent,
         "caducidad_ms": 15000
     }
 

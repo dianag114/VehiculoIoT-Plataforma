@@ -1,5 +1,5 @@
 import { mountDashboard } from './administracion/dashboard.js';
-import { createOperationSession } from './core/operation-session.js?v=diana-sesion-20261211';
+import { createOperationSession } from './core/operation-session.js?v=diana-flash-local';
 import { readableCommand, readableDate } from './monitoreo/format.js';
 import { api } from './core/api-client.js?v=diana-historial-20261210';
 import { operationOrigin } from './core/config.js?v=diana-historial-20261210';
@@ -55,6 +55,7 @@ let controlRetryTimer;
 let controlRetryAttempts = 0;
 let armed = false;
 let arming = false;
+let armingStatus;
 let armAttempt = 0;
 let lastSafetyStop;
 
@@ -188,7 +189,8 @@ function refreshControls() {
   else if (selected && deviceReady && !channel?.isReady()) blockers.push('Canal de control sin conexión');
   notice(virtualMode || preview ? 'Simulación local · solo gemelo digital.' :
     user?.rol === 'ADMINISTRADOR' ? 'Administración: la operación física requiere iniciar sesión como operador asignado.' :
-    armed ? 'Control habilitado.' : blockers.length ? blockers.join(' · ') + '.' : lastSafetyStop ?? 'Control desarmado.');
+    armed ? 'Control habilitado.' : arming && armingStatus ? armingStatus :
+    blockers.length ? blockers.join(' · ') + '.' : lastSafetyStop ?? 'Control desarmado.');
   $('virtual-mode').disabled = transition || armed || arming || Boolean(stopOrder || activeOrder || demoRun) ||
     physicalNeedsStop || bank.inProgress();
   $('virtual-mode').setAttribute('aria-pressed', String(virtualMode));
@@ -739,6 +741,11 @@ function canUseContinuous(code) {
   return Number(selected?.id_vehiculo) === 1 && releaseConfiguration?.movimientos_continuos?.includes(code);
 }
 
+function physicalCodeAllowed(code) {
+  const allowed = releaseConfiguration?.movimientos_fisicos;
+  return !Array.isArray(allowed) || allowed.includes(code);
+}
+
 function settleContinuousInput(input, safeToContinue) {
   if (input !== continuousInput) return;
   clearTimeout(input.finishTimeout);
@@ -822,7 +829,7 @@ function dispatchMovement(code, modality) {
     update({ result: 'Orden en curso. Espera DETENER antes de otro movimiento.' });
     return false;
   }
-  if (!armed || !operationSession.valid() || !ready() || !commands.has(code) ||
+  if (!armed || !operationSession.valid() || !ready() || !commands.has(code) || !physicalCodeAllowed(code) ||
       performance.now() - lastSend < movementIntervalMs) {
     update({ result: 'Orden bloqueada. Verifica la habilitación y el catálogo.' });
     return false;
@@ -915,7 +922,7 @@ function createBridge(name) {
         !activeOrder &&
         !stopOrder &&
         !physicalNeedsStop &&
-        commands.has(code);
+        commands.has(code) && physicalCodeAllowed(code);
     },
     stop: () => {
       if (method !== name || switchingMethod) return;
@@ -1139,6 +1146,7 @@ $('arm').addEventListener('click', async () => {
     return new Promise(resolve => {
       releaseLock = resolve;
       arming = true;
+      armingStatus = 'Confirmando parada inicial...';
       const attempt = ++armAttempt;
       lastSafetyStop = undefined;
 
@@ -1149,7 +1157,7 @@ $('arm').addEventListener('click', async () => {
 
       void (async () => {
         try {
-          notice('Confirmando parada inicial...');
+          notice(armingStatus);
 
           const stopped = await requestStop(true);
 
@@ -1164,6 +1172,7 @@ $('arm').addEventListener('click', async () => {
           const authorized = await operationSession.start(socket, csrf, message => {
             if (attempt !== armAttempt) return;
             authorizationError = message;
+            armingStatus = message;
             notice(message);
           });
 

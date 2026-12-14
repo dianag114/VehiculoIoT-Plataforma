@@ -134,7 +134,9 @@ export function createOperationSession({
 
       const limit = started + response.caducidad_ms;
 
-      onStatus('Escribe ARM SESSION en el monitor serial.');
+      onStatus(response.consentimiento_local === 'flash'
+        ? 'Pulsa y suelta FLASH en el NodeMCU que ya está encendido.'
+        : 'Este dispositivo requiere confirmación local en su monitor serie.');
 
       while (
         current === generation &&

@@ -20,6 +20,8 @@ constexpr char WS_PATH[] = "/ws/dispositivo/1";
 constexpr uint8_t PIN_DS = D4;
 constexpr uint8_t PIN_STCP = D2;
 constexpr uint8_t PIN_SHCP = D1;
+constexpr uint8_t PIN_LOCAL_CONFIRM = 0;  // Botón FLASH del NodeMCU; no se usa para salidas.
+constexpr uint32_t LOCAL_CONFIRM_DEBOUNCE_MS = 45;
 constexpr uint32_t DS_MASK = 1UL << PIN_DS;
 constexpr uint32_t STCP_MASK = 1UL << PIN_STCP;
 constexpr uint32_t SHCP_MASK = 1UL << PIN_SHCP;
@@ -656,7 +658,7 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
       revokeLocalSession();
       Serial.println(F("Solicitud de operacion rechazada."));
     } else if (announce) {
-      Serial.println(F("Solicitud recibida. Escribe ARM SESSION."));
+      Serial.println(F("Solicitud recibida. Pulsa FLASH en el equipo encendido."));
     }
 
     phase = Phase::Idle;
@@ -856,6 +858,34 @@ void handleOrder() {
   interrupts();
 }
 
+void readLocalConfirmation() {
+  static bool rawHigh = false;
+  static bool stableHigh = false;
+  static bool releasedForChallenge = false;
+  static uint32_t changedAt = 0;
+  const uint32_t now = millis();
+  const bool high = digitalRead(PIN_LOCAL_CONFIRM) == HIGH;
+  if (high != rawHigh) {
+    rawHigh = high;
+    changedAt = now;
+  }
+  const bool pending = stopConfirmed && !armed && !sessionRequested && !continuous.active() &&
+    pendingChallenge[0] && !deadlineReached(now, challengeDeadline) && !operationId[0] &&
+    (phase == Phase::Idle || phase == Phase::AwaitOrder);
+  if (!pending) releasedForChallenge = false;
+  if (now - changedAt < LOCAL_CONFIRM_DEBOUNCE_MS) return;
+  const bool pressed = stableHigh && !rawHigh;
+  stableHigh = rawHigh;
+  if (!pending) return;
+  if (stableHigh) releasedForChallenge = true;
+  if (pressed && releasedForChallenge) {
+    releasedForChallenge = false;
+    sessionRequested = true;
+    sessionDeadline = now + SESSION_WINDOW_MS;
+    Serial.println(F("Confirmacion presencial recibida."));
+  }
+}
+
 void readConsole() {
   static char line[24];
   static size_t length = 0;
@@ -883,19 +913,6 @@ void readConsole() {
         resetLink();
         if (socketStarted) disconnectRequested = true;
         wifiPortalRequested = true;
-      }
-    } else if (!overflow && strcmp(line, "ARM SESSION") == 0) {
-      if (stopConfirmed && !armed &&
-          !sessionRequested &&
-          pendingChallenge[0] != '\0' &&
-          !deadlineReached(millis(), challengeDeadline) &&
-          operationId[0] == '\0' &&
-          (phase == Phase::Idle || phase == Phase::AwaitOrder)) {
-        sessionRequested = true;
-        sessionDeadline = millis() + SESSION_WINDOW_MS;
-        Serial.println(F("Solicitud local de sesion pendiente."));
-      } else {
-        Serial.println(F("Se requiere parada confirmada y reposo."));
       }
     } else if (!overflow && strcmp(line, "ARM ONE") == 0 && phase != Phase::Pulsing) {
       revokeLocalSession();
@@ -981,6 +998,7 @@ void setup() {
   pinMode(PIN_DS, OUTPUT);
   pinMode(PIN_STCP, OUTPUT);
   pinMode(PIN_SHCP, OUTPUT);
+  pinMode(PIN_LOCAL_CONFIRM, INPUT_PULLUP);
   writeOutputs(0);
   timer1_attachInterrupt(timerStop);
   Serial.begin(115200);
@@ -1004,6 +1022,7 @@ void setup() {
 
 void loop() {
   readConsole();
+  readLocalConfirmation();
   if (motionEvents && continuous.active() && pulseEnded && WiFi.status() == WL_CONNECTED) {
     const ContinuousMotion stopped = continuous;
     allOff();
@@ -1068,6 +1087,7 @@ void loop() {
     JsonDocument request;
     request["tipo"] = "siguiente";
     request["protocolo"] = motionEvents ? 3 : 2;
+    request["consentimiento_local"] = "flash";
     if (motionEvents) {
       if (++pollReference == 0) ++pollReference;
       request["referencia"] = pollReference;
