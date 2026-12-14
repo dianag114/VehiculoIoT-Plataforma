@@ -3,6 +3,7 @@
 #include <ESP8266WiFi.h>
 #include <WebSocketsClient.h>
 #include <WiFiManager.h>
+#include <sys/time.h>
 #include <time.h>
 
 #if __has_include("config_local.h")
@@ -109,6 +110,9 @@ size_t recentIndex = 0;
 bool configured = false;
 bool socketStarted = false;
 bool motionEvents = false;
+bool traceRequested = false;
+uint32_t socketLoopAt = 0;
+uint32_t socketLoopPeak = 0;
 bool wifiOnline = false;
 bool wifiPortalRequested = false;
 bool ntpFallback = false;
@@ -181,6 +185,7 @@ void revokeLocalSession() {
 
 void resetLink() {
   motionEvents = false;
+  traceRequested = false;
   completedContinuous = {};
   revokeLocalSession();
   allOff();
@@ -505,6 +510,12 @@ bool receiveContinuousMotion(JsonObjectConst reply, uint32_t receivedAt, bool pu
 
 bool sendMessage(JsonDocument &document, Phase nextPhase, bool tracked);
 
+uint64_t traceUnixMs() {
+  timeval clock{};
+  if (gettimeofday(&clock, nullptr) != 0) return 0;
+  return uint64_t(clock.tv_sec) * 1000 + clock.tv_usec / 1000;
+}
+
 bool sendMotionEventAck(const ContinuousMotion &motion, bool finished, bool cutoff = false) {
   JsonDocument ack;
   ack["tipo"] = finished ? "movimiento_fin_ack" : "movimiento_ack";
@@ -533,6 +544,7 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
   }
   if (type == WStype_PING || type == WStype_PONG) return;
   const uint32_t receivedAt = millis();
+  const uint64_t receivedUnix = traceUnixMs();
   if (type != WStype_TEXT || length == 0 || length > MAX_MESSAGE_SIZE) {
     failLink("TRAMA_INVALIDA");
     return;
@@ -550,8 +562,23 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
     JsonDocument ack;
     ack["tipo"] = "latido_evento_ack";
     ack["id"] = reply["id"].as<JsonString>();
+    const bool trace = reply["traza"] == true && reply["aws_ms"].is<uint64_t>();
+    if (trace) {
+      ack["aws_ms"] = reply["aws_ms"].as<uint64_t>();
+      ack["rx_ms"] = receivedUnix;
+      ack["ack_ms"] = traceUnixMs();
+      ack["loop_ms"] = receivedAt - socketLoopAt;
+      ack["rssi"] = WiFi.RSSI();
+    }
+    const uint32_t sendAt = millis();
     if (!sendMessage(ack, phase, false)) failLink("ERROR_ACK_EVENTOS");
-    else Serial.println(F("Canal de eventos WSS verificado."));
+    else if (trace) {
+      Serial.printf("WSS traza id=%.8s parse_ms=%lu sendTXT_ms=%lu loop_max_ms=%lu fase=%d RSSI=%ld\n",
+                    reply["id"].as<const char*>(), static_cast<unsigned long>(sendAt - receivedAt),
+                    static_cast<unsigned long>(millis() - sendAt), static_cast<unsigned long>(socketLoopPeak),
+                    static_cast<int>(phase), static_cast<long>(WiFi.RSSI()));
+      socketLoopPeak = 0;
+    } else Serial.println(F("Canal de eventos WSS verificado."));
     return;
   }
   if (motionEvents && kind == "parada_evento") {
@@ -1025,7 +1052,10 @@ void loop() {
     socketStarted = true;
   }
 
+  socketLoopAt = millis();
   socketClient.loop();
+  const uint32_t loopElapsed = millis() - socketLoopAt;
+  if (loopElapsed > socketLoopPeak) socketLoopPeak = loopElapsed;
   if (disconnectRequested) return;
   if (phase == Phase::OrderReady) {
     handleOrder();
@@ -1041,6 +1071,10 @@ void loop() {
     if (motionEvents) {
       if (++pollReference == 0) ++pollReference;
       request["referencia"] = pollReference;
+      if (!traceRequested) {
+        request["trazar_wss"] = true;
+        traceRequested = true;
+      }
     }
     JsonArray capabilities;
     for (int i = 0; i < 8; ++i) {

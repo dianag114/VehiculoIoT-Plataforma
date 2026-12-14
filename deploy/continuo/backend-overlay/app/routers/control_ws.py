@@ -7,7 +7,7 @@ import os
 import secrets
 from dataclasses import dataclass, field
 from datetime import timedelta
-from time import monotonic
+from time import monotonic, time_ns
 from threading import RLock
 from uuid import UUID
 
@@ -113,6 +113,8 @@ class DeviceLink:
     event_verified: bool = False
     event_probe: str | None = None
     event_probe_at: float = 0.0
+    trace_probes: int = 0
+    trace_pending: str | None = None
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     event_loop: asyncio.AbstractEventLoop | None = None
     event_ready: asyncio.Event = field(default_factory=asyncio.Event)
@@ -498,10 +500,24 @@ async def send_device_events(websocket, vehicle_id, link):
     while True:
         await link.event_ready.wait()
         link.event_ready.clear()
+        waiting_at = monotonic()
         async with link.send_lock:
+            acquired_at = monotonic()
             event = next_motion_event(vehicle_id, link)
+            if (not event and link.event_verified and link.trace_probes
+                    and not link.continuous and monotonic() - link.event_probe_at >= 2):
+                link.trace_probes -= 1
+                link.trace_pending = secrets.token_hex(16)
+                link.event_probe_at = monotonic()
+                event = {"tipo": "latido_evento", "id": link.trace_pending, "traza": True,
+                         "aws_ms": time_ns() // 1_000_000}
             if event:
+                sending_at = monotonic()
                 await websocket.send_json(event)
+                if event.get("traza") or event["tipo"] in ("movimiento_evento", "fin_movimiento_evento"):
+                    timing_log.info("WSS envio tipo=%s id=%s sec=%s lock_ms=%.1f send_json_ms=%.1f",
+                                    event["tipo"], event["id"][:8], event.get("secuencia", 0),
+                                    (acquired_at - waiting_at) * 1000, (monotonic() - sending_at) * 1000)
         if link.stop_event_pending:
             link.event_ready.set()
 
@@ -1255,6 +1271,14 @@ async def device(websocket: WebSocket, vehicle_id: int):
                     acknowledgments.put_nowait((event,))
                 continue
             if message.get("tipo") == "latido_evento_ack":
+                if link.trace_pending and message.get("id") == link.trace_pending:
+                    values = tuple(message.get(key) for key in ("aws_ms", "rx_ms", "ack_ms", "loop_ms", "rssi"))
+                    if all(type(value) is int for value in values):
+                        aws, rx, ack, loop_ms, rssi = values
+                        timing_log.info("WSS traza id=%s RTT_ms=%.0f bajada_bruta_ms=%d firmware_ms=%d subida_bruta_ms=%d loop_ms=%d rssi=%d",
+                                        link.trace_pending[:8], (started - link.event_probe_at) * 1000,
+                                        rx - aws, ack - rx, time_ns() // 1_000_000 - ack, loop_ms, rssi)
+                    link.trace_pending = None
                 if (link.event_capable and not link.event_verified and link.event_probe is not None
                         and message.get("id") == link.event_probe):
                     link.event_verified = True
@@ -1265,6 +1289,8 @@ async def device(websocket: WebSocket, vehicle_id: int):
                 continue
             result = await run_in_threadpool(handle_device, vehicle_id, token, link, message)
             processed = monotonic()
+            if message["tipo"] == "siguiente" and message.get("trazar_wss") is True:
+                link.trace_probes = 20
             link.last_seen = started
             if not link.present:
                 await run_in_threadpool(record_presence, vehicle_id, True)
