@@ -32,7 +32,7 @@ export const api = Object.freeze({
   login: (email, password) => request(endpoints.login, { method: 'POST', body: { email, password } }),
   logout: async () => {
     const { csrf } = await request(endpoints.me);
-    return request(endpoints.logout, { method: 'POST', csrf });
+    return request(endpoints.logout, { method: 'POST', csrf, body: {} });
   },
   catalog: () => request(endpoints.catalog, { credentials: 'same-origin' }),
   vehicles: () => request(endpoints.vehicles),

@@ -32,7 +32,11 @@ module.exports=async function(req,res){
   try {
     const upstream=await fetch(url,{method:req.method,headers,body,redirect:'manual',signal:AbortSignal.timeout(8000)});
     if(upstream.status>=300 && upstream.status<400)return fail(502,'Redirección upstream no permitida');
-    const cookies=upstream.headers.getSetCookie();
+    const cookies=upstream.headers.getSetCookie().map(c=>{
+      // Una expiración explícita no crea sesión. Conservar la baja host-only y exigir Secure.
+      if(route==='/api/auth/logout' && !/;\s*domain=/i.test(c) && /;\s*max-age=0\s*(?:;|$)/i.test(c) && !/(?:^|;)\s*secure\s*(?:;|$)/i.test(c))return c+'; Secure';
+      return c;
+    });
     // Las cookies deben ser host-only y Secure; no debilitar atributos del backend.
     if(cookies.some(c=>/;\s*domain=/i.test(c)||!/(?:^|;)\s*secure\s*(?:;|$)/i.test(c)))return fail(502,'Cookies upstream incompatibles');
     if(!isPublic && cookies.length)res.setHeader('Set-Cookie',cookies);
