@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { commandKeys } from '../frontend/assets/js/control/command-catalog.js';
+import { accessoryCodes, commandKeys, isPhysicalCode, movementOutputs } from '../frontend/assets/js/control/command-catalog.js';
 import { directionAt } from '../frontend/assets/js/control/joystick.js';
 import { calibrateNeutral, interpret } from '../frontend/assets/js/gestos/gesture-engine.js';
 import { calibrateFlat, flatOrientation } from '../frontend/assets/js/giroscopio/orientation-engine.js';
@@ -17,7 +17,9 @@ const phrases = new Map([
   [8, ['cierra la pala']],
   [9, ['no avances', 'no te muevas', 'frena']],
   [10, ['gira la cabina hacia la izquierda']],
-  [11, ['gira la cabina hacia la derecha']],
+  [11, ['gira la cabina hacia la derecha', 'gira solamente la cabina hacia la derecha', 'gira la torreta al lado contrario de la izquierda']],
+  [12, ['prende las luces']], [13, ['apaga la luz']],
+  [14, ['pon música']], [15, ['deja de reproducir música']],
   [undefined, ['no gires a la izquierda', '¿cómo funciona el movimiento de avance?',
     'muévete hacia algún lado', 'avanza o retrocede', 'no avances, mejor retrocede y gira']],
 ]);
@@ -66,7 +68,8 @@ for (const [side, pose, roll, gesture] of [
   ['Left', 'up', 0, 'ADELANTE'], ['Left', 'down', 0, 'ATRÁS'],
   ['Left', 'open', 0.5, 'ORUGAS_IZQUIERDA'], ['Left', 'open', -0.5, 'ORUGAS_DERECHA'],
   ['Right', 'up', 0, 'SUBIR_BRAZO'], ['Right', 'down', 0, 'BAJAR_BRAZO'],
-  ['Right', 'v', 0, 'ABRIR_PALA'], ['Right', 'pinch', 0, 'CERRAR_PALA'],
+  ['Right', 'open', 0.5, 'TORRETA_IZQUIERDA'], ['Right', 'open', -0.5, 'TORRETA_DERECHA'],
+  ['Right', 'v', 0, null], ['Right', 'pinch', 0, null],
 ]) {
   assert.equal(interpret([hand(side, pose, roll)], { neutral }).gesture, gesture, pose);
 }
@@ -75,7 +78,12 @@ assert.equal(interpret([hand('Left', 'up'), hand('Right', 'up')], { neutral }).k
 assert.equal(interpret([hand('Left', 'open')], { neutral, active: 'SUBIR_BRAZO' }).kind, 'lost');
 assert.equal(interpret([hand('Right', 'open')], { neutral }).kind, 'neutral');
 assert.equal(interpret([hand('Left', 'v')], { neutral }).kind, 'neutral');
-assert.deepEqual(Object.values(commandKeys.vision), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+assert.deepEqual(Object.values(commandKeys.vision), [1, 2, 3, 4, 5, 6, 9, 10, 11]);
+assert.deepEqual(movementOutputs, {1:'Q0', 2:'Q1', 3:'Q6', 4:'Q7', 5:'Q4', 6:'Q5', 10:'Q2', 11:'Q3'});
+assert.deepEqual(Object.values(accessoryCodes), [12, 13, 14, 15]);
+assert.equal(isPhysicalCode(7), false);
+assert.equal(isPhysicalCode(8), false);
+assert.equal(interpretLocally('no avances, mejor retrocede').requiresStop, true);
 
 const reference = { beta: 3.6, gamma: -1.5, screenAngle: 0 };
 const level = calibrateFlat(Array.from({ length: 6 }, (_, i) => ({ ...reference, time: i * 100 })));

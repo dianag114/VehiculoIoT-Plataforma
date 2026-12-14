@@ -8,6 +8,7 @@ from app.access.db import get_db, Session
 from app.access.models import Command, Execution
 from sqlalchemy import and_, or_, select
 from app.routers.control_ws import ACK_ORIGIN, CONTINUOUS_PREFIX, MODALITIES, device_is_online, enabled as physical_wss_enabled
+from app.routers.physical_catalog import logical_catalog_code
 from pydantic import BaseModel, Field
 
 from app.db.connection import get_connection
@@ -307,6 +308,12 @@ def utc_timestamp(timestamp):
 
 
 def normalize_pulse(row):
+    stored = row.get("codigo")
+    name = row.get("comando")
+    logical = logical_catalog_code(stored, name)
+    if logical is not None and logical != stored:
+        row["codigo_catalogo"] = stored
+        row["codigo"] = logical
     origin, _, modality = row["origen"].partition(":")
     if origin == ACK_ORIGIN:
         row["origen"] = origin
@@ -348,7 +355,7 @@ def physical_history(id_vehiculo, limit, before=None):
         movements = db.execute(statement.order_by(Execution.creado.desc(), Execution.id.desc()).limit(limit)).all()
     for order, code, name in movements:
         ended = None if order.estado == "CONTINUO_ACTIVO" else utc_timestamp(order.actualizado)
-        rows.append({"id_ejecucion": order.id, "codigo": code, "comando": name,
+        rows.append({"id_ejecucion": order.id, "codigo": logical_catalog_code(code, name) or code, "comando": name,
                      "origen": ACK_ORIGIN, "modalidad": order.idempotency.partition(":")[2],
                      "fecha_hora_utc": utc_timestamp(order.creado), "fecha_fin_utc": ended,
                      "estado": order.estado})

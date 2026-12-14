@@ -10,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
 from app.access.db import Session
+from app.routers.physical_catalog import logical_catalog_code
 from app.access.models import History, Command, Execution, State
 from app.access.security import COOKIE, ORIGINS, resolve, monitoring_allowed
 from app.websockets.presence import device_is_online
@@ -47,7 +48,7 @@ def monitor_snapshot(raw_cookie, vehicle_id):
             .order_by(Execution.actualizado.desc(), Execution.creado.desc(), Execution.id.desc())
             .limit(10)).all()
         orders = [{
-            "id": item.id, "codigo": item.codigo, "comando": item.nombre, "estado": item.estado,
+            "id": item.id, "codigo": logical_catalog_code(item.codigo, item.nombre) or item.codigo, "comando": item.nombre, "estado": item.estado,
             "confirmado": bool(item.reportado),
             "inicio": item.creado.isoformat() + "Z",
             "fin": item.actualizado.isoformat() + "Z" if item.estado in

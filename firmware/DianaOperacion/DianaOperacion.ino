@@ -1,3 +1,4 @@
+#include "mapa_salidas.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <ESP8266WiFi.h>
@@ -47,14 +48,41 @@ constexpr size_t MAX_MESSAGE_SIZE = 768;
 constexpr size_t RECENT_ORDER_COUNT = 8;
 constexpr int STOP_CODE = 9;
 
-// Q2/Q3 requieren validación en banco antes de la operación normal.
-#ifndef IOT_VERIFIED_TURN_OUTPUTS
-#define IOT_VERIFIED_TURN_OUTPUTS 0
+// Los accesorios de nivel mantenido se habilitan tras medir la entrada.
+#ifndef IOT_LIGHT_ACTIVE_LEVEL
+#define IOT_LIGHT_ACTIVE_LEVEL -1
 #endif
-constexpr bool verifiedTurnOutputs = IOT_VERIFIED_TURN_OUTPUTS == 1;
+#ifndef IOT_MUSIC_ACTIVE_LEVEL
+#define IOT_MUSIC_ACTIVE_LEVEL -1
+#endif
+constexpr uint8_t PIN_LIGHT = D7;
+constexpr uint8_t PIN_MUSIC = D8;
+static_assert(IOT_LIGHT_ACTIVE_LEVEL >= -1 && IOT_LIGHT_ACTIVE_LEVEL <= 1,
+              "Luz: -1 deshabilitado, 0 activo bajo, 1 activo alto.");
+static_assert(IOT_MUSIC_ACTIVE_LEVEL == -1 || IOT_MUSIC_ACTIVE_LEVEL == 1,
+              "GPIO15 arranca en bajo. Música requiere reposo bajo verificado.");
 
-bool acceptsOperatingOutput(int code) {
-  return verifiedTurnOutputs || (code != 3 && code != 4);
+bool accessoryAvailable(int code) {
+  return ((code == 12 || code == 13) && IOT_LIGHT_ACTIVE_LEVEL >= 0) ||
+         ((code == 14 || code == 15) && IOT_MUSIC_ACTIVE_LEVEL == 1);
+}
+
+void accessoriesOff() {
+  if (IOT_LIGHT_ACTIVE_LEVEL >= 0) digitalWrite(PIN_LIGHT, !IOT_LIGHT_ACTIVE_LEVEL);
+  if (IOT_MUSIC_ACTIVE_LEVEL == 1) digitalWrite(PIN_MUSIC, LOW);
+}
+
+void configureAccessories() {
+  accessoriesOff();
+  if (IOT_LIGHT_ACTIVE_LEVEL >= 0) pinMode(PIN_LIGHT, OUTPUT);
+  if (IOT_MUSIC_ACTIVE_LEVEL == 1) pinMode(PIN_MUSIC, OUTPUT);
+}
+
+void applyAccessory(int code) {
+  const bool light = code == 12 || code == 13;
+  const bool enable = code == 12 || code == 14;
+  const int active = light ? IOT_LIGHT_ACTIVE_LEVEL : IOT_MUSIC_ACTIVE_LEVEL;
+  digitalWrite(light ? PIN_LIGHT : PIN_MUSIC, enable ? active : !active);
 }
 
 enum class Phase {
@@ -196,6 +224,7 @@ void revokeLocalSession() {
 }
 
 void resetLink() {
+  accessoriesOff();
   motionEvents = false;
   traceRequested = false;
   completedContinuous = {};
@@ -373,13 +402,13 @@ bool validateOperationOrder(JsonObjectConst reply) {
     return true;
   }
 
-  if (code < 1 || code > 8) {
+  if (!movementMask(code) && !accessoryAvailable(code)) {
     return false;
   }
 
   if (strcmp(mode, "banco") == 0 ||
       mode[0] == '\0') {
-    return true;
+    return !accessoryCommand(code);
   }
 
   if (strcmp(mode, "operacion") != 0) {
@@ -471,11 +500,11 @@ bool receiveContinuousMotion(JsonObjectConst reply, uint32_t receivedAt, bool pu
     if (elapsed >= budget) return false;
     transit = duration - min(duration, budget - elapsed);
   }
-  if (command < 1 || command > 8 || !acceptsOperatingOutput(command) || duration > MAX_RENEWAL_MS ||
+  if (!movementMask(command) || duration > MAX_RENEWAL_MS ||
       transit >= duration || transit >= authorization.as<uint32_t>()) return false;
   // El tiempo consumido por la red no prolonga el permiso de movimiento.
   duration -= transit;
-  const uint32_t limit = continuousMotorLimits[command - 1];
+  const uint32_t limit = continuousMotorLimits[movementOutput(command)];
   if (!limit) return false;
 
   const bool updating = continuous.active();
@@ -515,7 +544,7 @@ bool receiveContinuousMotion(JsonObjectConst reply, uint32_t receivedAt, bool pu
   pulseEnded = false;
   timer1_enable(TIM_DIV16, TIM_EDGE, TIM_SINGLE);
   timer1_write(duration * TIMER_TICKS_PER_MS);
-  if (!updating) writeOutputs(static_cast<uint8_t>(1U << (command - 1)));
+  if (!updating) writeOutputs(movementMask(command));
   interrupts();
   return true;
 }
@@ -656,6 +685,10 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
 
   if (phase == Phase::AwaitHello && kind == "conexion" &&
       reply["id_vehiculo"].is<uint32_t>() && reply["id_vehiculo"].as<uint32_t>() == VEHICLE_ID) {
+    if (strcmp(reply["mapa_fisico"] | "", PHYSICAL_MAP)) {
+      failLink("MAPA_FISICO_INCOMPATIBLE");
+      return;
+    }
     motionEvents = reply["eventos_movimiento"] == true;
     nextPoll = millis();
     phase = Phase::Idle;
@@ -847,10 +880,21 @@ void handleOrder() {
     return;
   }
 
-  if (order.code < 1 || order.code > 8 || order.duration == 0 ||
+  if (accessoryCommand(order.code)) {
+    if (!accessoryAvailable(order.code) || !order.operationMode ||
+        !hasValidOperationAuthorization() || order.duration != 0) {
+      sendCompletion(true);
+      return;
+    }
+    applyAccessory(order.code);
+    sendCompletion(false);
+    return;
+  }
+
+  if (!movementMask(order.code) || order.duration == 0 ||
       order.duration > MAX_PULSE_MS ||
       (order.operationMode
-        ? (!hasValidOperationAuthorization() || !acceptsOperatingOutput(order.code))
+        ? !hasValidOperationAuthorization()
         : (!armed || deadlineReached(millis(), armDeadline)))) {
     sendCompletion(true);
     return;
@@ -864,7 +908,7 @@ void handleOrder() {
   pulseEnded = false;
   timer1_enable(TIM_DIV16, TIM_EDGE, TIM_SINGLE);
   timer1_write(order.duration * TIMER_TICKS_PER_MS);
-  writeOutputs(static_cast<uint8_t>(1U << (order.code - 1)));
+  writeOutputs(movementMask(order.code));
   interrupts();
 }
 
@@ -1012,6 +1056,7 @@ void setup() {
   writeOutputs(0);
   timer1_attachInterrupt(timerStop);
   Serial.begin(115200);
+  configureAccessories();
   nextMetricsAt = millis() + METRICS_INTERVAL_MS;
   Serial.printf("DianaWSS. Chip: %06x\n", ESP.getChipId());
 
@@ -1098,6 +1143,13 @@ void loop() {
     request["tipo"] = "siguiente";
     request["protocolo"] = motionEvents ? 3 : 2;
     request["consentimiento_local"] = "flash";
+    request["mapa_fisico"] = PHYSICAL_MAP;
+    if (IOT_LIGHT_ACTIVE_LEVEL >= 0 || IOT_MUSIC_ACTIVE_LEVEL == 1) {
+      JsonArray accessories = request["accesorios"].to<JsonArray>();
+      for (int code : {12, 13, 14, 15}) {
+        if (accessoryAvailable(code)) accessories.add(code);
+      }
+    }
     if (motionEvents) {
       if (++pollReference == 0) ++pollReference;
       request["referencia"] = pollReference;
@@ -1107,10 +1159,10 @@ void loop() {
       }
     }
     JsonArray capabilities;
-    for (int i = 0; i < 8; ++i) {
-      if (!continuousMotorLimits[i]) continue;
+    for (int code : {1, 2, 3, 4, 5, 6, 10, 11}) {
+      if (!continuousMotorLimits[movementOutput(code)]) continue;
       if (capabilities.isNull()) capabilities = request["continuo"].to<JsonArray>();
-      capabilities.add(i + 1);
+      capabilities.add(code);
     }
     if (!motionEvents && !capabilities.isNull() && sessionRequested) nextPoll = now + 150;
 

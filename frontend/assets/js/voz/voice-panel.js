@@ -1,7 +1,7 @@
-import { commandKeys, labels, virtualCabinLabels } from '../control/command-catalog.js?v=diana-sensores-20261210';
+import { commandKeys, labels, virtualCabinLabels } from '../control/command-catalog.js?v=mapa-v2';
 import { WakeVoice } from './wake-voice.js?v=diana-controles-20261210';
 import { AudioManager } from './audio-manager.js?v=diana-controles-20261210';
-import { interpretLocally } from './ai-client.js?v=mandos-20261214';
+import { interpretLocally } from './ai-client.js?v=mapa-v2';
 import { voiceLimits } from './config.js';
 import { microphoneHelp, queryMicrophonePermission } from './microphone.js?v=diana-final-20261210';
 
@@ -38,22 +38,20 @@ export function mount(root, bridge) {
     $('voice-error').hidden = true;
     $('transcript').textContent = text;
     $('proposal-tag').textContent = result ? 'Reconocida' : 'Revisar frase';
-    $('proposal-display').textContent = result
-      ? (labels[result.code] ?? (virtualCabinLabels[result.code] ?
-          virtualCabinLabels[result.code] + (bridge.hasCabinMapping() ? '' : ' · solo virtual') :
-          result.key.replace('sonido', 'música') + ' · solo virtual')) : 'Reformula la frase como una sola instrucción.';
-    if (!result || (!spoken && !bridge.isVirtual())) {
-      $('control-message').textContent = result
-        ? 'Diagnóstico por texto. No se enviará ninguna orden.'
-        : 'Espera una instrucción válida.';
-    } else if (typeof result.code === 'string' && !bridge.isVirtual()) {
-      $('control-message').textContent = 'Accesorio reconocido. Pendiente de verificar la salida física.';
+    $('proposal-display').textContent = result ? labels[result.code] : 'Reformula la frase como una sola instrucción.';
+    if (!result) {
+      $('control-message').textContent = 'Espera una instrucción válida.';
+    } else if ([7, 8].includes(result.code) && !bridge.isVirtual()) {
+      $('control-message').textContent = 'La pala carece de salida física independiente.';
+    } else if (!spoken && !bridge.isVirtual()) {
+      $('control-message').textContent = 'Diagnóstico por texto. La orden no se enviará.';
     } else if (result.code === 9 && spoken) {
       const accepted = bridge.dispatch(result.key);
       $('control-message').textContent = accepted
         ? bridge.isVirtual() ? 'Gemelo detenido.' : 'Se solicitó DETENER. Revisa la confirmación en Control.'
         : 'DETENER requiere un canal de control autorizado.';
     } else {
+      if (spoken && result.requiresStop) bridge.stop();
       proposal = result;
       expires = setTimeout(() => {
         clearProposal();

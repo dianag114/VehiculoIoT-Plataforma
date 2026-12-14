@@ -1,5 +1,5 @@
-import { commandKeys, virtualVoiceCodes } from '../control/command-catalog.js?v=mandos-20261214';
-import { turnVerb, unsafeWords, voiceLimits, voicePatterns, wakeWord } from './config.js?v=mandos-20261214';
+import { commandKeys, virtualVoiceCodes } from '../control/command-catalog.js?v=mapa-v2';
+import { turnVerb, unsafeWords, voiceLimits, voicePatterns, wakeWord } from './config.js?v=mapa-v2';
 
 const directTurn = new RegExp('^' + turnVerb +
   '(?:(?:a|hacia|para) (?:(?:la|el lado) )?|al lado )?(izquierda|derecha|izquierdo|derecho)$');
@@ -14,13 +14,19 @@ export function normalizeSpeech(text) {
 }
 
 function inferDirection(instruction) {
+  const cabin = /\b(?:cabina|torreta)\b/.test(instruction);
+  if (cabin) {
+    const match = instruction.match(/^(gira(?:r)?|rota(?:r)?|vira(?:r)?|mueve|voltea) (?:solamente |solo )?(?:la )?(?:cabina|torreta) (.+)$/);
+    if (!match) return null;
+    instruction = 'gira ' + match[2];
+  }
   // «derecho» sin verbo ni referencia lateral significa continuar de frente.
   if (voicePatterns.avanzar.test(instruction)) return null;
   const opposite = instruction.match(oppositeTurn)?.[1];
   const direction = opposite ?? instruction.match(directTurn)?.[1];
   if (!direction) return null;
   const left = direction.startsWith('izquierd');
-  return left !== Boolean(opposite) ? 'girar izquierda' : 'girar derecha';
+  return 'girar ' + (cabin ? 'cabina ' : '') + (left !== Boolean(opposite) ? 'izquierda' : 'derecha');
 }
 
 const negativeStop = /^no (?:avances|retrocedas|te muevas|muevas la excavadora|sigas|continues)$/;
@@ -31,7 +37,7 @@ function inferCommand(instruction) {
   const candidates = Object.entries(voicePatterns)
     .filter(([, pattern]) => pattern.test(instruction)).map(([key]) => key);
   const turn = inferDirection(instruction);
-  if (turn) candidates.push(turn);
+  if (turn && !candidates.includes(turn)) candidates.push(turn);
   return candidates.length === 1 ? candidates[0] : null;
 }
 
@@ -44,5 +50,5 @@ export function interpretLocally(raw) {
   let key = negativeStop.test(instruction) ? 'detener' : inferCommand(correction?.[2] ?? instruction);
   if (correction && !(key && Object.hasOwn(commandKeys.voice, key))) key = null;
   if (!key) return null;
-  return Object.freeze({ transcription, key, code: commandKeys.voice[key] ?? virtualVoiceCodes[key] ?? key });
+  return Object.freeze({ transcription, key, requiresStop: Boolean(correction), code: commandKeys.voice[key] ?? virtualVoiceCodes[key] ?? key });
 }

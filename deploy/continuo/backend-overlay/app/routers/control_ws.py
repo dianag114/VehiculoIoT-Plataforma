@@ -23,25 +23,14 @@ from app.access.permissions import physical_owner
 from app.access.security import COOKIE, current, digest, resolve
 from app.routers.websocket import notify_monitor, trusted_origin
 from app.services import simulation as orders
+from app.routers.physical_catalog import ACCESSORY_CODES, CODES, PHYSICAL_MAP, STORAGE_CODES, logical_catalog_code
 from app.websockets.presence import DEVICE_IDLE_SECONDS, PRESENCE_SECONDS, device_is_online, devices
 
 router = APIRouter(tags=["Control WSS"])
-# Los nombres se corresponden con el cableado y catálogo de Diana.
-CODES = {
-    1: ("AVANZAR", "ADELANTE"),
-    2: ("RETROCEDER", "ATRAS"),
-    3: ("GIRAR_IZQUIERDA", "IZQUIERDA"),
-    4: ("GIRAR_DERECHA", "DERECHA"),
-    5: ("SUBIR_BRAZO",),
-    6: ("BAJAR_BRAZO",),
-    7: ("ABRIR_PALA",),
-    8: ("CERRAR_PALA",),
-    9: ("DETENER",),
-}
 PREFIX = "wss-"
 BANK_PREFIX = "wss-banco-"
 ACK_ORIGIN = "ESP8266_ACK"
-CONTINUOUS_CODES = tuple(range(1, 9))
+CONTINUOUS_CODES = (1, 2, 3, 4, 5, 6, 10, 11)
 CONTINUOUS_PREFIX = 'wss-continuo-'
 INTENT_SECONDS = 0.9
 LEASE_MS = 850
@@ -102,6 +91,8 @@ class DeviceLink:
     bank_panel: ControlLink | None = None
     normal_panel: ControlLink | None = None
     operation_capable: bool = False
+    physical_map_ok: bool = False
+    accessory_codes: tuple = ()
     local_consent: str | None = None
     connection_id: str = field(
         default_factory=lambda: secrets.token_hex(16)
@@ -134,19 +125,21 @@ def physical_release_validated():
     return os.getenv("IOT_PHYSICAL_RELEASE_VALIDATED") == "1"
 
 
-def verified_turn_mechanism():
-    value = os.getenv("IOT_VERIFIED_TURN_MECHANISM", "")
-    return value if value in ("cabina", "orugas") else None
-
-
 def physical_movement_codes():
     if not physical_release_validated():
         return ()
     configured = {value.strip() for value in os.getenv("IOT_PHYSICAL_MOVEMENT_CODES", "1,2").split(",")}
-    if not configured <= {str(code) for code in CONTINUOUS_CODES}:
+    if not configured <= {str(code) for code in CONTINUOUS_CODES + ACCESSORY_CODES}:
         return ()
-    return tuple(code for code in CONTINUOUS_CODES
-                 if str(code) in configured and (code not in (3, 4) or verified_turn_mechanism()))
+    return tuple(code for code in CONTINUOUS_CODES + ACCESSORY_CODES if str(code) in configured)
+
+
+def physical_codes_for(vehicle_id):
+    link = devices.get(vehicle_id)
+    if vehicle_id != BANK_VEHICLE or not link or not link.physical_map_ok:
+        return ()
+    return tuple(code for code in physical_movement_codes()
+                 if code not in ACCESSORY_CODES or code in link.accessory_codes)
 
 
 @router.get("/api/control/modo")
@@ -155,8 +148,8 @@ def control_mode(person=Depends(current)):
         raise HTTPException(404, "Control WSS no disponible")
     return {"modo": "wss", "parada_habilitada": True,
             "movimiento_habilitado": physical_release_validated(),
-            "movimientos_fisicos": list(physical_movement_codes()),
-            "giro_verificado_unidad_1": verified_turn_mechanism(),
+            "mapa_fisico": PHYSICAL_MAP,
+            "movimientos_fisicos": list(physical_codes_for(BANK_VEHICLE)),
             "continuo_configurado": os.getenv("IOT_WSS_CONTINUOUS_ENABLED") == "1",
             "movimientos_continuos_configurados": list(configured_continuous_codes()),
             "movimientos_continuos": list(continuous_codes(devices.get(1))),
@@ -166,23 +159,22 @@ def control_mode(person=Depends(current)):
 def catalog_command(db, vehicle_id, command_id):
     cmd = db.get(Command, command_id)
     if (not cmd or cmd.id_vehiculo != vehicle_id or not cmd.activo
-            or cmd.nombre not in CODES.get(cmd.codigo, ())):
+            or logical_catalog_code(cmd.codigo, cmd.nombre) is None):
         raise HTTPException(422, "Comando físico no autorizado")
     return cmd
 
 
 def physical_command(db, vehicle_id, command_id):
     cmd = catalog_command(db, vehicle_id, command_id)
-    if cmd.codigo in (3, 4) and vehicle_id != 1:
-        raise HTTPException(403, "El mecanismo de giro de esta unidad no está verificado")
-    if cmd.codigo != 9 and cmd.codigo not in physical_movement_codes():
+    code = logical_catalog_code(cmd.codigo, cmd.nombre)
+    if code != 9 and code not in physical_codes_for(vehicle_id):
         raise HTTPException(403, "Este canal está pendiente de validación física")
     return cmd
 
 
 def bank_command(db, vehicle_id, command_id):
     cmd = catalog_command(db, vehicle_id, command_id)
-    if vehicle_id != BANK_VEHICLE or physical_release_validated() or not 1 <= cmd.codigo <= 8:
+    if vehicle_id != BANK_VEHICLE or physical_release_validated() or logical_catalog_code(cmd.codigo, cmd.nombre) not in CONTINUOUS_CODES or not getattr(devices.get(vehicle_id), "physical_map_ok", False):
         raise HTTPException(403, "Pulso de banco no autorizado")
     return cmd
 
@@ -264,7 +256,7 @@ def configured_continuous_codes():
     configured = {code.strip() for code in os.getenv("IOT_WSS_CONTINUOUS_CODES", "1,2").split(",")}
     if not configured <= {str(code) for code in CONTINUOUS_CODES}:
         return ()
-    return tuple(code for code in physical_movement_codes() if str(code) in configured)
+    return tuple(code for code in physical_codes_for(BANK_VEHICLE) if code in CONTINUOUS_CODES and str(code) in configured)
 
 
 def continuous_codes(link):
@@ -307,8 +299,9 @@ def register_continuous_intent(db, vehicle_id, person, panel, message):
         if type(command_id) is not int:
             raise HTTPException(422, "Comando físico no válido")
         command = physical_command(db, vehicle_id, command_id)
+        code = logical_catalog_code(command.codigo, command.nombre)
         modality = message.get("modalidad")
-        if command.codigo not in continuous_codes(link) or modality not in MODALITIES:
+        if code not in continuous_codes(link) or modality not in MODALITIES:
             raise HTTPException(422, "Movimiento continuo no disponible")
         if movement or orders.pending(db, vehicle_id):
             raise HTTPException(409, "Espera la confirmación de reposo")
@@ -324,7 +317,7 @@ def register_continuous_intent(db, vehicle_id, person, panel, message):
                          session_hash=person.session_hash, estado=CONTINUOUS_STATES[0],
                          idempotency=CONTINUOUS_PREFIX + identifier + ":" + modality))
         db.commit()
-        link.continuous = ContinuousMovement(identifier, secrets.token_hex(16), command.codigo,
+        link.continuous = ContinuousMovement(identifier, secrets.token_hex(16), code,
                                              panel, monotonic() + INTENT_SECONDS)
         return {"tipo": "movimiento_iniciado", "id": identifier}
 
@@ -561,7 +554,7 @@ def persist_stop_event(vehicle_id, link, event):
         if not row or row.vehicle_id != vehicle_id or row.estado != "ENVIADO":
             return False
         cmd = physical_command(db, vehicle_id, row.command_id)
-        if cmd.codigo != 9 or expire_physical_order(row, now()):
+        if logical_catalog_code(cmd.codigo, cmd.nombre) != 9 or expire_physical_order(row, now()):
             db.commit()
             return False
         orders.write_history(db, row, history_origin(row.idempotency))
@@ -585,13 +578,15 @@ def handle_panel(vehicle_id, cookie, message, panel=None):
         physical_owner(db, person, unit)
         if message is None:
             return None
+        if op in {"catalogo", "orden", "banco_pulso", "movimiento_inicio", "movimiento_renovar"} and message.get("mapa_fisico") != PHYSICAL_MAP:
+            raise HTTPException(409, "Actualiza el panel al mapa físico de la excavadora")
         if op == "catalogo":
             rows = db.scalars(select(Command).where(
                 Command.id_vehiculo == vehicle_id, Command.activo == True,
-                Command.codigo.in_(CODES)).order_by(Command.codigo))
-            return {"tipo": "catalogo", "comandos": [
-                {"id_comando": cmd.id_comando, "codigo": cmd.codigo, "nombre": CODES[cmd.codigo][0]}
-                for cmd in rows if cmd.nombre in CODES[cmd.codigo]
+                Command.codigo.in_(tuple(STORAGE_CODES.values()))).order_by(Command.codigo))
+            return {"tipo": "catalogo", "mapa_fisico": PHYSICAL_MAP, "comandos": [
+                {"id_comando": cmd.id_comando, "codigo_catalogo": cmd.codigo, "codigo": code, "nombre": CODES[code][0]}
+                for cmd in rows if (code := logical_catalog_code(cmd.codigo, cmd.nombre)) is not None
             ]}
         if op in {
             "operacion_solicitar",
@@ -659,7 +654,7 @@ def handle_panel(vehicle_id, cookie, message, panel=None):
             if op == "banco_pulso":
                 code = message.get("codigo")
                 if (vehicle_id != BANK_VEHICLE or physical_release_validated()
-                        or type(code) is not int or not 1 <= code <= 8
+                        or type(code) is not int or code not in CONTINUOUS_CODES
                         or message.get("armado_local") is not True):
                     raise HTTPException(403, "Se requiere un pulso de banco y ARM ONE local")
                 stop_id = authorize_bank_stop(db, vehicle_id, person, panel, devices.get(vehicle_id))
@@ -667,7 +662,7 @@ def handle_panel(vehicle_id, cookie, message, panel=None):
                     raise HTTPException(409, "La parada seleccionada ya no es la vigente")
                 candidates = db.scalars(select(Command).where(
                     Command.id_vehiculo == vehicle_id, Command.activo.is_(True),
-                    Command.codigo == code, Command.nombre.in_(CODES[code])
+                    Command.codigo == STORAGE_CODES[code], Command.nombre.in_(CODES[code])
                 ).limit(2)).all()
                 if len(candidates) != 1:
                     raise HTTPException(409, "Comando de banco no disponible o ambiguo")
@@ -744,8 +739,12 @@ def handle_device(vehicle_id, token, link, message):
         polling = message is not None and message.get("tipo") == "siguiente"
         if polling:
             has_pending = poll_has_pending(db, vehicle_id, token)
+            link.physical_map_ok = message.get("mapa_fisico") == PHYSICAL_MAP
+            accessories = message.get("accesorios")
+            link.accessory_codes = tuple(code for code in ACCESSORY_CODES if code in accessories
+                                         ) if link.physical_map_ok and isinstance(accessories, list) else ()
             protocol = message.get("protocolo")
-            link.operation_capable = type(protocol) is int and protocol in (2, 3)
+            link.operation_capable = link.physical_map_ok and type(protocol) is int and protocol in (2, 3)
             link.local_consent = "flash" if message.get("consentimiento_local") == "flash" else None
             link.event_capable = type(protocol) is int and protocol == 3
             cancel_unsent_motion_event(db, vehicle_id, link)
@@ -837,7 +836,7 @@ def handle_device(vehicle_id, token, link, message):
                     cmd = bank_command(db, vehicle_id, row.command_id)
                 else:
                     cmd = physical_command(db, vehicle_id, row.command_id)
-                    if cmd.codigo != 9:
+                    if logical_catalog_code(cmd.codigo, cmd.nombre) != 9:
                         normal_panel = control_links.get(vehicle_id)
                         if (not operation_authorized(vehicle_id, normal_panel) or
                                 normal_panel.movement_id != row.id):
@@ -853,7 +852,7 @@ def handle_device(vehicle_id, token, link, message):
                 return {"tipo": "sin_orden"}
             row.estado = "ENVIADO"
             row.actualizado = timestamp
-            order_id, nonce, code = row.id, secrets.token_hex(16), cmd.codigo
+            order_id, nonce, code = row.id, secrets.token_hex(16), logical_catalog_code(cmd.codigo, cmd.nombre)
             db.commit()
             link.order_id, link.nonce = order_id, nonce
             link.bank_panel = panel
@@ -865,7 +864,7 @@ def handle_device(vehicle_id, token, link, message):
                 "id": order_id,
                 "nonce": nonce,
                 "codigo": code,
-                "duracion_ms": 0 if code == 9 else 200,
+                "duracion_ms": 0 if code == 9 or code in ACCESSORY_CODES else 200,
             }
 
             if code == 9:
@@ -890,7 +889,7 @@ def handle_device(vehicle_id, token, link, message):
             raise HTTPException(409, "Orden no disponible")
         validator = bank_command if row.idempotency.startswith(BANK_PREFIX) else physical_command
         cmd = validator(db, vehicle_id, row.command_id)
-        if cmd.codigo != message["codigo"]:
+        if logical_catalog_code(cmd.codigo, cmd.nombre) != message["codigo"]:
             raise HTTPException(422, "Código de confirmación incorrecto")
         if row.estado == "CONFIRMADO" and row.reportado:
             return {"tipo": "ack_recibido", "id": row.id}
@@ -910,7 +909,7 @@ def handle_device(vehicle_id, token, link, message):
         set_vehicle_state(db, vehicle_id, True, row.command_id)
         row.estado, row.reportado, row.actualizado = "CONFIRMADO", True, now()
         db.commit()
-        if cmd.codigo == 9:
+        if logical_catalog_code(cmd.codigo, cmd.nombre) == 9:
             link.confirmed_stop_id = row.id
         return {"tipo": "ack_recibido", "id": row.id}
 
@@ -1269,7 +1268,7 @@ async def device(websocket: WebSocket, vehicle_id: int):
     try:
         await run_in_threadpool(handle_device, vehicle_id, token, link, None)
         await websocket.accept()
-        await websocket.send_json({"tipo": "conexion", "id_vehiculo": vehicle_id, "eventos_movimiento": True})
+        await websocket.send_json({"tipo": "conexion", "id_vehiculo": vehicle_id, "eventos_movimiento": True, "mapa_fisico": PHYSICAL_MAP})
         event_sender = asyncio.create_task(send_device_events(websocket, vehicle_id, link))
         event_writer = asyncio.create_task(persist_device_events(vehicle_id, link, acknowledgments))
         while True:

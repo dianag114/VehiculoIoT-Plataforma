@@ -1,10 +1,10 @@
 import { createHandTracker } from './hand-tracker.js';
-import { calibrateNeutral, interpret, stableNeutral, averageNeutral } from './gesture-engine.js?v=mandos-20261214';
-import { gestureNames, gestureTiming } from './gesture-config.js?v=mandos-20261214';
+import { calibrateNeutral, interpret, stableNeutral, averageNeutral } from './gesture-engine.js?v=mapa-v2';
+import { gestureNames, gestureTiming } from './gesture-config.js?v=mapa-v2';
 
 const commands = {
   ADELANTE: 1, 'ATRÁS': 2, ORUGAS_IZQUIERDA: 3, ORUGAS_DERECHA: 4,
-  SUBIR_BRAZO: 5, BAJAR_BRAZO: 6, ABRIR_PALA: 7, CERRAR_PALA: 8,
+  SUBIR_BRAZO: 5, BAJAR_BRAZO: 6,
 };
 const cabinCommands = { TORRETA_IZQUIERDA: 10, TORRETA_DERECHA: 11 };
 

@@ -3,11 +3,11 @@ import { createOperationSession } from './core/operation-session.js?v=diana-flas
 import { readableCommand, readableDate } from './monitoreo/format.js';
 import { api } from './core/api-client.js?v=mandos-20261214';
 import { operationOrigin } from './core/config.js?v=diana-historial-20261210';
-import { hasVerifiedSafetyContract } from './core/physical-release.js?v=diana-stop-20261209';
-import { monitorChannel, controlChannel } from './core/ws-client.js?v=diana-inicio-continuo';
-import { mountBank } from './core/bank.js?v=diana-final-20261210';
-import { commandKeys, labels, virtualVoiceCodes, virtualCabinLabels } from './control/command-catalog.js?v=mandos-20261214';
-import { mountPractice } from './control/modalities.js?v=validacion-20261214';
+import { hasVerifiedSafetyContract } from './core/physical-release.js?v=mapa-v2';
+import { monitorChannel, controlChannel } from './core/ws-client.js?v=mapa-v2';
+import { mountBank } from './core/bank.js?v=mapa-v2';
+import { accessoryCodes, commandKeys, isAccessoryCode, isPhysicalCode, isPhysicalMovement, labels, PHYSICAL_MAP } from './control/command-catalog.js?v=mapa-v2';
+import { mountPractice } from './control/modalities.js?v=mapa-v2';
 import { mountResources } from './administracion/resources.js?v=diana-continuo';
 import { mountLogin } from './auth/login.js';
 import { mountNavigation } from './core/router.js?v=diana-controles-20261210';
@@ -80,17 +80,13 @@ let preview, selectedDemo, demoRun;
 let virtualMode = false;
 let monitorForbidden = false;
 let virtualSequence = 0;
-const virtualCabin = { cabinLeft: 10, cabinRight: 11 };
-// Vehículo 1, mapa confirmado del 74HC595: Q2 izquierda y Q3 derecha.
-const cabinOutputs = Object.freeze({ 3: 10, 4: 11 });
-const verifiedTurnMechanism = () => Number(selected?.id_vehiculo) === 1
-  ? releaseConfiguration?.giro_verificado_unidad_1 : undefined;
-const hasCabinMapping = () => verifiedTurnMechanism() === 'cabina';
-const hasTrackTurnMapping = () => verifiedTurnMechanism() === 'orugas';
-const displayedPhysicalCode = code => hasCabinMapping() ? (cabinOutputs[code] ?? code) : code;
-const physicalLabel = code => virtualCabinLabels[displayedPhysicalCode(code)] ?? labels[code];
-const virtualLabels = { ...labels, ...virtualCabinLabels,
-  15: 'EXCAVAR CON LA PALA', 16: 'DESCARGAR LA PALA' };
+const hasCabinMapping = () => releaseConfiguration?.mapa_fisico === PHYSICAL_MAP &&
+  Number(selected?.id_vehiculo) === 1;
+const hasTrackTurnMapping = hasCabinMapping;
+const physicalLabel = code => labels[code];
+const virtualLabels = { ...labels, 15: 'EXCAVAR CON LA PALA · DEMO', 16: 'DESCARGAR LA PALA' };
+const physicalAccessories = { luz: null, sonido: null };
+const accessoryReports = { 12: ['luz', true], 13: ['luz', false], 14: ['sonido', true], 15: ['sonido', false] };
 const physicalPulseMs = 200;
 let continuousInput, continuousFrame, continuousFrameTimer, queuedJoystickCode;
 // Sondeo del ESP8266 (500 ms), recepción (1200 ms), pulso (200 ms) y consulta del ACK.
@@ -263,7 +259,7 @@ function nextPhysicalReplay(generation) {
 function replayConfirmedMotion(code) {
   if (!labels[code] || code === 9 || virtualMode || preview || continuousFrame || canUseContinuous(code)) return;
   const generation = epoch;
-  physicalReplays.push(displayedPhysicalCode(code));
+  physicalReplays.push(code);
   if (replayTimer !== undefined) return;
   if (twin) {
     nextPhysicalReplay(generation);
@@ -378,7 +374,7 @@ function isDeviceAck(item) {
 
 function renderPhysicalHistory(history, target = 'history') {
   rows(target, history.map(item => ({
-    comando: readableCommand(physicalLabel(Number(item.codigo)) ?? item.comando),
+    comando: readableCommand(item.comando ?? physicalLabel(Number(item.codigo))),
     modalidad: modalityNames[item.modalidad ?? item.origen.split(':')[1]] ?? '—',
     fecha_hora: [item.fecha_hora_utc ?? item.fecha_hora, item.fecha_fin_utc]
       .filter(Boolean).map(readableDate).join(' → '),
@@ -464,7 +460,7 @@ function presentContinuousState(entries) {
   clearTimeout(continuousFrameTimer);
   const generation = epoch;
   const render = () => {
-    if (generation === epoch && continuousFrame === live.id) twin?.continueMotion(displayedPhysicalCode(Number(live.codigo)));
+    if (generation === epoch && continuousFrame === live.id) twin?.continueMotion(Number(live.codigo));
   };
   if (twin) render();
   else void loadTwin().then(render);
@@ -504,13 +500,20 @@ async function refreshMonitor(generation = epoch) {
       .sort((a, b) => Number(b.id_historial) - Number(a.id_historial));
     const latest = acknowledgments[0];
     if (latest) {
-      const confirmedLabel = physicalLabel(Number(latest.codigo)) ?? latest.comando;
+      const confirmedLabel = latest.comando ?? physicalLabel(Number(latest.codigo));
       update({ confirmed: confirmedLabel });
       const id = Number(latest.id_historial);
       if (historicId !== null && id > historicId) {
         $('reported').textContent = confirmedLabel + ' · ESP8266_ACK';
         for (const item of acknowledgments.slice().reverse()) {
-          if (Number(item.id_historial) > historicId) replayConfirmedMotion(Number(item.codigo));
+          if (Number(item.id_historial) <= historicId) continue;
+          const code = Number(item.codigo);
+          if (isAccessoryCode(code) && Number(item.codigo_catalogo) >= 112) recordPhysicalAccessory(code);
+          else if (code === 9) stopPhysicalReplay();
+          else if (isPhysicalMovement(code)) {
+            // Los giros genéricos del catálogo anterior no certifican el mapa v2.
+            if (![3, 4].includes(code) || /^GIRAR_ORUGAS_/.test(item.comando ?? '')) replayConfirmedMotion(code);
+          }
         }
       }
       historicId = Math.max(historicId ?? 0, id);
@@ -582,6 +585,8 @@ function monitor(generation) {
 }
 
 function closeControl() {
+  physicalAccessories.luz = physicalAccessories.sonido = null;
+  syncVirtualAccessories();
   connectionEpoch += 1;
   clearTimeout(controlRetryTimer);
   controlRetryAttempts = 0;
@@ -628,19 +633,16 @@ async function connectControl() {
       refreshControls();
       Promise.all([socket.catalog(), api.commands(id)]).then(([result, rest]) => {
         if (channel !== socket) return;
-        if (!Array.isArray(result.comandos) || !Array.isArray(rest)) throw new Error('Catálogo de control no disponible.');
-        const remoteCatalog = result.comandos
-          .filter(item => item != null)
-          .map(item => ({ id: Number(item.id_comando), code: item.codigo == null ? null : Number(item.codigo) }));
-        const catalog = rest.filter(item => Number(item.activo) === 1)
-          .map(item => ({ code: Number(item.codigo), id: Number(item.id_comando) }))
-          .filter(item => Number.isInteger(item.code) && item.code >= 1 && item.code <= 9 &&
-            Number.isSafeInteger(item.id) && item.id > 0);
-        commands = new Map(catalog.filter(item => {
-          const matches = remoteCatalog.filter(entry => entry.id === item.id);
-          return matches.length === 1 && (matches[0].code === null || matches[0].code === item.code) &&
-            catalog.filter(entry => entry.code === item.code || entry.id === item.id).length === 1;
-        }).map(item => [item.code, item.id]));
+        if (result.mapa_fisico !== PHYSICAL_MAP || !Array.isArray(result.comandos) || !Array.isArray(rest)) throw new Error('Catálogo de control no disponible.');
+        const remoteCatalog = result.comandos.map(item => ({
+          id: Number(item.id_comando), code: Number(item.codigo), stored: Number(item.codigo_catalogo),
+        }));
+        const activeCatalog = rest.filter(item => Number(item.activo) === 1);
+        commands = new Map(remoteCatalog.filter(({ id: commandId, code, stored }) =>
+          isPhysicalCode(code) && Number.isSafeInteger(commandId) && commandId > 0 &&
+          remoteCatalog.filter(item => item.code === code).length === 1 &&
+          activeCatalog.some(item => Number(item.id_comando) === commandId && Number(item.codigo) === stored)
+        ).map(({ code, id: commandId }) => [code, commandId]));
         controlRetryAttempts = 0;
         update({ result: 'Catálogo WSS · ' + commands.size + ' comandos' });
         refreshControls();
@@ -687,6 +689,7 @@ async function sendPhysical(code, socket, commandId, csrf, bankStopId, modality)
     if (id && result.id === id && result.estado === 'CONFIRMADO' && result.confirmado === true) {
       if (stillCurrent()) {
         if (code === 9) bank.confirm(id);
+        if (isAccessoryCode(code)) recordPhysicalAccessory(code);
         void refreshMonitor();
       }
       return true;
@@ -744,7 +747,7 @@ function emergencyStop(reason) {
 function dispatch(origin, key) {
   if (origin !== method || transition || switchingMethod || lockedSession || document.hidden ||
       navigation.current !== 'control') return false;
-  if (Object.hasOwn(accessoryLabels, key)) return playVirtualAccessory(origin, key);
+  if (virtualMode && Object.hasOwn(accessoryLabels, key)) return playVirtualAccessory(origin, key);
   const code = commandFor(origin, key);
   if (!code) return false;
   if (virtualMode) return playVirtual(code, origin);
@@ -754,7 +757,7 @@ function dispatch(origin, key) {
     disarm();
     return true;
   }
-  if (preview || demoRun) return false;
+  if (preview || demoRun || !isPhysicalCode(code)) return false;
   if (!hasVerifiedSafetyContract(releaseConfiguration)) {
     if (activeOrder || stopOrder || physicalNeedsStop ||
         !bank.select(code)) return false;
@@ -777,21 +780,7 @@ function dispatch(origin, key) {
 }
 
 function commandFor(origin, key) {
-  const regular = commandKeys[origin]?.[key];
-  const cabin = origin === 'sensor' ? virtualCabin[key] :
-    origin === 'voice' ? virtualVoiceCodes[key] :
-    origin === 'vision' && (key === 10 || key === 11) ? key : undefined;
-  if (virtualMode) {
-    return regular ?? cabin;
-  }
-  if (!hasCabinMapping()) {
-    if (cabinOutputs[regular] && !hasTrackTurnMapping()) return undefined;
-    return regular;
-  }
-  if (cabin) return cabin === cabinOutputs[3] ? 3 : 4;
-  // Los giros de orugas de las modalidades sensoriales y de Ruki no son órdenes de cabina.
-  if (origin !== 'manual' && cabinOutputs[regular]) return undefined;
-  return regular;
+  return commandKeys[origin]?.[key] ?? accessoryCodes[key];
 }
 
 function requiresContinuous(code) {
@@ -804,9 +793,8 @@ function canUseContinuous(code) {
 }
 
 function physicalCodeAllowed(code) {
-  if (cabinOutputs[code] && !hasCabinMapping() && !hasTrackTurnMapping()) return false;
   const allowed = releaseConfiguration?.movimientos_fisicos;
-  return !Array.isArray(allowed) || allowed.includes(code);
+  return hasCabinMapping() && Array.isArray(allowed) && allowed.includes(code);
 }
 
 function settleContinuousInput(input, safeToContinue) {
@@ -926,7 +914,7 @@ function dispatchMovement(code, modality) {
     physicalNeedsStop = false;
 
     update({
-      result: 'Pulso confirmado. Dispositivo en reposo.'
+      result: isAccessoryCode(code) ? 'Accesorio confirmado por el ESP8266.' : 'Pulso confirmado. Dispositivo en reposo.'
     });
     return true;
 
@@ -958,7 +946,7 @@ function createBridge(name) {
     isVirtual: () => virtualMode,
     hasCabinMapping,
     hasTrackTurnMapping,
-    accessoryState: () => virtualMode ? { ...virtualAccessories } : null,
+    accessoryState: () => ({ ...(virtualMode ? virtualAccessories : physicalAccessories) }),
     openDemos: () => navigation.go('demos'),
     canPropose(key) {
       if (method !== name || preview || transition ||
@@ -966,13 +954,12 @@ function createBridge(name) {
           document.hidden ||
           navigation.current !== 'control') return false;
 
-      if (Object.hasOwn(accessoryLabels, key)) return virtualMode;
       if (virtualMode) return Boolean(commandFor(name, key));
       const code = commandFor(name, key);
 
       if (!hasVerifiedSafetyContract(releaseConfiguration)) {
         if (code === 9) return stopAvailable();
-        return code >= 1 && code <= 8 &&
+        return isPhysicalMovement(code) &&
           !activeOrder && !stopOrder &&
           !physicalNeedsStop && bank.canSelect();
       }
@@ -1125,6 +1112,8 @@ function setHardware(status) {
 function applyDevicePresence(connected) {
   deviceReady = [1, '1', true].includes(connected);
   if (!deviceReady) {
+    physicalAccessories.luz = physicalAccessories.sonido = null;
+    syncVirtualAccessories();
     bank.reset();
     if (!virtualMode && !preview) {
       mounted.get('voice')?.invalidate?.();
@@ -1393,12 +1382,19 @@ function loadTwin() {
   return twinLoading;
 }
 
+function recordPhysicalAccessory(code) {
+  const [key, state] = accessoryReports[code];
+  physicalAccessories[key] = state;
+  syncVirtualAccessories();
+}
+
 function syncVirtualAccessories() {
-  twin?.setLights?.(virtualMode && virtualAccessories.luz);
+  twin?.setLights?.((virtualMode ? virtualAccessories.luz : physicalAccessories.luz) === true);
+  const status = state => state === null ? 'sin confirmación actual' : state ? 'encendida' : 'apagada';
   $('twin-accessories').textContent = virtualMode ?
     (virtualAccessories.luz ? 'Luz encendida' : 'Luz apagada') + ' · ' +
     (virtualAccessories.sonido ? 'Música encendida' : 'Música apagada') :
-    'Luz y música físicas sin verificación';
+    'Luz ' + status(physicalAccessories.luz) + ' · Música ' + status(physicalAccessories.sonido);
 }
 
 function playVirtualAccessory(modality, key) {

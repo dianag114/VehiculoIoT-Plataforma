@@ -1,3 +1,4 @@
+import { PHYSICAL_MAP } from '../control/command-catalog.js?v=mapa-v2';
 import {API_BASE,endpoints} from './config.js?v=diana-historial-20261210';
 
 export function controlChannel(id, onStatus = ()=>{}) {
@@ -24,7 +25,7 @@ export function controlChannel(id, onStatus = ()=>{}) {
     return new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>{pending.delete(request_id);reject(new Error('Sin respuesta WSS; no repetir automáticamente'));},5000);
       pending.set(request_id,{resolve,reject,timer});
-      try{socket.send(JSON.stringify({...message,request_id}));}catch(e){clearTimeout(timer);pending.delete(request_id);reject(e);}
+      try{socket.send(JSON.stringify({...message,mapa_fisico:PHYSICAL_MAP,request_id}));}catch(e){clearTimeout(timer);pending.delete(request_id);reject(e);}
     });
   }
   return {catalog:()=>request({tipo:'catalogo'}),status:id=>request({tipo:'estado',id}),

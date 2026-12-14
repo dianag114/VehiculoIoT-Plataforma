@@ -7,5 +7,7 @@ constexpr char PORTAL_PASSWORD[] = "";
 // Certificado(s) público(s) de CA en formato PEM para el dominio de producción.
 constexpr char CA_PEM[] = "";
 
-// Habilitar solo después de verificar Q2/Q3 en banco.
-#define IOT_VERIFIED_TURN_OUTPUTS 0
+// -1 mantiene el pin sin configurar. Activar solo tras medir nivel y reposo.
+// Para música, el circuito debe mantener GPIO15 bajo en el arranque.
+#define IOT_LIGHT_ACTIVE_LEVEL -1
+#define IOT_MUSIC_ACTIVE_LEVEL -1

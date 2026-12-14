@@ -15,28 +15,16 @@ La base de esta revisión es `20fdaa3e28958de421c65f410d33094246199329` de `dian
 | Gemelo | El modelo ya consume confirmaciones de pulso y estados de movimiento continuo. La pose se estima a partir del comando. | `app.js`, `twin-motion.js`. El historial paginado no alimenta la animación. La comparación de pose con un movimiento observado requiere banco. |
 | Vista previa | El servidor de desarrollo publicaba archivos de documentación internos al directorio estático. La prueba esperaba 404. | `deploy/preview.py`. La prueba verifica el archivo de entrada, los recursos permitidos, MIME y rutas excluidas. |
 
-## Correspondencia a comprobar en banco
+## Correspondencia física vigente
 
-| Código | Salida lógica | Función |
-|---:|---|---|
-| 1 | Q0 | Avanzar |
-| 2 | Q1 | Retroceder |
-| 3 | Q2 | Izquierda. En la unidad 1, el commit `f2781e8` documenta cabina. |
-| 4 | Q3 | Derecha. En la unidad 1, el commit `f2781e8` documenta cabina. |
-| 5 | Q4 | Subir brazo |
-| 6 | Q5 | Bajar brazo |
-| 7 | Q6 | Abrir pala |
-| 8 | Q7 | Cerrar pala |
-| 9 | Enmascarar todas las salidas | DETENER |
-
-Q0–Q7 son salidas del registro de desplazamiento. El sketch declara D4, D2 y D1 para datos y relojes del registro, y GPIO0 para confirmar la sesión con el botón FLASH. La salida física correspondiente a cada Q se verifica con los motores sin alimentación antes de habilitarla. El sketch limita los pulsos a 200 ms y exige límites por canal para la operación continua. Luz y sonido se muestran en la demostración virtual.
+Consulta el [mapa v2 y su procedimiento de validación](validacion-en-banco.md). Q2/Q3 corresponden a la cabina y Q6/Q7 a las orugas. El límite de los pulsos ordinarios del 74HC595 sigue siendo 200 ms. Las funciones de pala permanecen como demostración virtual. D7/D8 están identificadas como luz y música y requieren la configuración eléctrica comprobada.
 
 ## Sesiones y uso
 
 Desde el origen HTTPS, inicia sesión y selecciona la unidad asignada. Comprueba que el equipo esté conectado, pulsa **Encendido** y sigue la indicación de confirmación local. Con `20fdaa3` en el backend y la placa, la confirmación usa el botón FLASH durante la ventana indicada. **DETENER** cancela el movimiento y **Apagado** cierra la autorización. La capacidad de consultar historial depende de los permisos de la unidad. **Consultar historial físico** muestra la primera página y **Movimientos anteriores** navega hacia atrás.
 
-- **Joystick**. Usa la palanca, las flechas con foco en la palanca o los botones de movimiento. En la unidad 1, los controles físicos laterales requieren un mecanismo verificado en banco y anunciado por el backend.
-- **Gestos**. Calibra la mano abierta frente a la cámara. La izquierda dirige el desplazamiento. Con la derecha, índice arriba o abajo mueve el brazo, V abre la pala y pinza la cierra. Inclinar la palma derecha identifica cabina. Un puño cancela el movimiento.
+- **Joystick**. Usa la palanca, las flechas con foco en la palanca o los botones de movimiento. Los controles laterales dirigen las orugas. Los botones complementarios controlan cabina, brazo y accesorios disponibles.
+- **Gestos**. Calibra la mano abierta frente a la cámara. La izquierda dirige el desplazamiento. Con la derecha, índice arriba o abajo mueve el brazo e inclinar la palma dirige la cabina. La V y la pinza carecen de acción asignada. Un puño cancela el movimiento.
 - **Giroscopio**. Autoriza sensores y calibra la postura de cada modo. Mantén la habilitación para el control físico. En el modo de sacudidas, arriba y abajo corresponden al brazo.
 - **Ruki**. Activa el micrófono o usa la palabra de activación, formula una orden y confirma la propuesta de movimiento. Una detención hablada solicita la parada directamente. La clasificación usa gramática y reglas locales de intención. Gemini y otros servicios externos siguen fuera de la ruta de control.
 

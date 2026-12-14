@@ -2,34 +2,38 @@
 
 ## Registro de salidas
 
-Este cuadro distingue los valores obtenidos del sketch, la clasificación registrada en Git y las mediciones que faltan. El firmware usa un registro de desplazamiento de ocho bits. D4 entrega datos, D2 controla el enclavamiento y D1 entrega el reloj. GPIO0 corresponde al botón FLASH usado para confirmar la sesión.
+La propietaria confirmó las funciones de Q0–Q7 y D7/D8. D1 es SHCP, D2 es STCP y D4 es DS. El botón FLASH conserva su función de consentimiento local.
 
-| Código | Comando esperado | Salida lógica | Pin o circuito identificado en código | Movimiento observado | Estado |
-|---:|---|---|---|---|---|
-| 1 | Avanzar | Q0 | Registro de desplazamiento | Pendiente | Sin medida en esta unidad |
-| 2 | Retroceder | Q1 | Registro de desplazamiento | Pendiente | Sin medida en esta unidad |
-| 3 | Izquierda | Q2 | Registro de desplazamiento | Pendiente | Git registra cabina en `f2781e8` |
-| 4 | Derecha | Q3 | Registro de desplazamiento | Pendiente | Git registra cabina en `f2781e8` |
-| 5 | Subir brazo | Q4 | Registro de desplazamiento | Pendiente | Sin medida en esta unidad |
-| 6 | Bajar brazo | Q5 | Registro de desplazamiento | Pendiente | Sin medida en esta unidad |
-| 7 | Abrir pala | Q6 | Registro de desplazamiento | Pendiente | Sin medida en esta unidad |
-| 8 | Cerrar pala | Q7 | Registro de desplazamiento | Pendiente | Sin medida en esta unidad |
-| 9 | Detener | Máscara en cero | Registro de desplazamiento | Pendiente | Verificar reposo en todas las salidas |
+| Código WSS | Código MySQL v2 | Función | Destino |
+|---:|---:|---|---|
+| 1 | 1 | Avanzar | Q0 · 0x01 |
+| 2 | 2 | Retroceder | Q1 · 0x02 |
+| 3 | 103 | Girar orugas izquierda | Q6 · 0x40 |
+| 4 | 104 | Girar orugas derecha | Q7 · 0x80 |
+| 5 | 5 | Subir brazo | Q4 · 0x10 |
+| 6 | 6 | Bajar brazo | Q5 · 0x20 |
+| 9 | 9 | Detener | Máscara de movimiento 0 |
+| 10 | 110 | Girar cabina izquierda | Q2 · 0x04 |
+| 11 | 111 | Girar cabina derecha | Q3 · 0x08 |
+| 12 | 112 | Encender luz | D7 · GPIO13 |
+| 13 | 113 | Apagar luz | D7 · GPIO13 |
+| 14 | 114 | Encender música | D8 · GPIO15 |
+| 15 | 115 | Apagar música | D8 · GPIO15 |
+
+Los códigos 7 y 8 quedan disponibles para simulación de pala. WSS conserva el identificador lógico. MySQL usa filas nuevas para las funciones cuyo significado requería otra versión.
 
 ## Banco sin alimentación de motores
 
-1. Con la excavadora apagada y el USB desconectado, identifica en la foto o el esquema la placa NodeMCU, la referencia del registro, la referencia de los optoacopladores y los conectores de potencia. Desconecta físicamente la alimentación de los motores. Si no es posible identificar de forma inequívoca cuál es, detente antes de energizar el circuito.
-2. Con el circuito aún apagado, sigue Q2 y Q3 hasta la entrada del optoacoplador correspondiente y desde su lado aislado hasta el canal etiquetado del controlador o del mando original. Identifica los nombres de ambos canales. Una medida de continuidad confirma una ruta de cobre en el mismo lado del circuito. Usa el esquema para identificar la función al otro lado de la barrera óptica.
-3. Con la alimentación de motores todavía retirada, alimenta únicamente la lógica según el esquema de la placa. En el banco autorizado, solicita DETENER y comprueba el reposo de todas las salidas. Usa una sonda de lógica compatible para observar un solo pulso por salida. El pulso ordinario del firmware tiene un límite de 200 ms. Verifica que las salidas regresen a reposo y comprueba el corte al interrumpir la conexión del equipo.
-4. Envía las referencias legibles de la placa y del circuito, las etiquetas de los canales asociados a Q2/Q3 y, si puedes medirlos, el nivel de reposo y la duración del pulso de cada canal. Registra por separado si la etiqueta describe orugas, cabina o sigue sin identificar. Incluye la observación de pérdida de enlace. Omite tokens, nombres de red, contraseñas e identificadores privados.
-
-La medición inicial confirma activación eléctrica. El movimiento mecánico se comprueba después, con la unidad supervisada presencialmente, espacio despejado y posibilidad de cortar la alimentación. Si Q2 y Q3 corresponden a mecanismos distintos, quedan deshabilitadas para operación normal hasta disponer de un mapa específico.
+1. Desconecta físicamente la alimentación de los motores. Alimenta únicamente la lógica según el esquema de la placa. Comprueba el reposo de Q0–Q7 después de arrancar y tras perder el enlace.
+2. Con el servicio de banco compatible con v2, pulsa **DETENER** y espera el ACK. En el monitor de Arduino a 115200 baud envía `ARM ONE` seguido de un salto de línea. Marca la confirmación presencial en la interfaz y envía un solo pulso de banco. Repite desde DETENER para cada salida. Mide nivel de reposo, polaridad y duración. El firmware limita los pulsos ordinarios a 200 ms.
+3. Para cada accesorio, comprueba en el circuito si responde a un nivel mantenido o a un pulso de alternancia, el nivel inactivo y el activo, y qué sucede tras reiniciar. GPIO15 debe quedar bajo durante el arranque. Haz las primeras mediciones con las cargas desconectadas cuando el esquema permita alimentar solo la lógica.
+4. Registra esas mediciones y los mensajes de conexión y ACK. Si el accesorio alterna con pulsos, conserva su GPIO deshabilitado hasta que exista realimentación o un mecanismo verificable de estado. Para un accesorio de nivel mantenido, D7 admite activo alto o bajo según la medida. D8 solo admite activo alto en esta revisión, con reposo bajo verificado en el circuito. El ACK confirma la salida aplicada por el ESP8266. El estado de la carga requiere medición propia.
 
 ## Firmware de banco
 
 Abre `firmware/DianaOperacion/DianaOperacion.ino` en Arduino IDE. Comprueba la serigrafía de la placa antes de seleccionar **NodeMCU 1.0 (ESP-12E Module)**. Instala el núcleo ESP8266 **3.1.2** y las bibliotecas **ArduinoJson 7.4.3**, **WebSockets 2.7.2** y **WiFiManager 2.0.17**. Copia `config_local.example.h` a `config_local.h` en la misma carpeta y configura allí el token ya provisionado, la contraseña del portal local y la CA pública apropiada para el servidor. El portal Wi-Fi usa la red local de 2.4 GHz.
 
-Esta revisión bloquea Q2/Q3 en el firmware de operación normal mientras `IOT_VERIFIED_TURN_OUTPUTS` sea 0. El banco conserva la confirmación previa de parada y el permiso local de un pulso. Tras verificar que ambas salidas pertenecen al mismo mecanismo, el backend y la configuración local del firmware deben coincidir con la hoja de medidas. El backend usa `IOT_VERIFIED_TURN_MECHANISM=cabina` u `orugas` y conserva la lista de movimientos permitidos. La validación del cableado no acredita límites para movimiento continuo.
+El panel, FastAPI y el sketch exigen `diana-74hc595-v2`. Conserva `IOT_LIGHT_ACTIVE_LEVEL=-1` e `IOT_MUSIC_ACTIVE_LEVEL=-1` hasta comprobar el comportamiento eléctrico. Mantén deshabilitado el movimiento continuo hasta validar los límites por salida. El array de límites del firmware se ordena físicamente Q0–Q7.
 
 Conecta el USB con motores desconectados y selecciona en **Herramientas → Puerto** el COM que aparece al conectar la placa. Para compilar la misma revisión BearSSL que se verificó, usa PowerShell desde la raíz y sustituye las rutas por las de tu instalación. `-Esp8266Core` apunta a la carpeta `3.1.2` del núcleo, y `-Sketch` a la carpeta que contiene el archivo `.ino`.
 
@@ -68,3 +72,14 @@ sudo journalctl -u vehiculo-iot-wss.service --since '15 minutes ago' -p warning 
 Identifica en el entorno de configuración del servicio el destino de la conexión MySQL y compáralo con **RDS → Bases de datos → Conectividad y seguridad**. Registra si coinciden el host y el puerto, el identificador de la instancia, el motor y el esquema. Revisa localmente el resultado de `database/documentation/inventory-readonly.sql`. Comparte el resultado redactado si contiene datos de tu infraestructura. Evita compartir archivos de entorno o líneas de log que incluyan credenciales.
 
 Antes de publicar, registra el SHA y la ruta activa de frontend, el directorio del backend, su unidad de servicio y la configuración de Nginx. Respalda esas rutas en el entorno autorizado y confirma de antemano cómo se restablecerán exactamente. Comprueba el origen local de Nginx, los dos WSS con una cuenta realmente autorizada y la presencia del ESP8266 como pruebas independientes. Con una orden de banco correlacionada por su ID de ejecución, compara el ACK, el registro en RDS y la consulta desde otro dispositivo. Usa la segunda red y todos los mandos solamente después de la comprobación eléctrica y con supervisión presencial. Los movimientos virtuales y los datos sintéticos quedan fuera de ese resultado.
+
+
+## Alta del catálogo y orden de despliegue
+
+1. Respalda la configuración del servicio, los archivos instalados y la base de datos con el procedimiento autorizado. Inspecciona con el usuario de lectura de RDS la firma de `sp_crear_comando`, que en el código del repositorio recibe vehículo, nombre, código y descripción, y verifica cómo aplica unicidad y estado activo.
+2. Revisa el catálogo de la unidad 1 con `GET /api/vehiculos/1/comandos` desde una sesión autorizada. Conserva las filas anteriores y sus IDs, incluidas las de pala y las que usaban rótulos de giro genérico. Agrega filas activas para 103, 104 y 110–115 con los nombres exactos que anuncia `physical_catalog.py`. Solo inserta filas que falten. Si un código ya está ocupado por otro nombre, detén el despliegue y revisa la colisión.
+3. Publica juntos `physical_catalog.py`, `control_ws.py`, `websocket.py` y `api.py`. Comprueba la importación y carga de los routers en el servicio real. Publica el frontend v2 y carga el firmware v2 con los motores desconectados. Conserva `IOT_PHYSICAL_RELEASE_VALIDATED` deshabilitado durante la validación en banco.
+4. Verifica credenciales y TLS con los dos WebSockets autenticados, la presencia del firmware v2 y un ACK de parada. Tras probar los pulsos, añade a `IOT_PHYSICAL_MOVEMENT_CODES` solo los códigos lógicos eléctricamente comprobados. Los accesorios requieren también que el dispositivo anuncie su capacidad. La habilitación del modo normal y del modo continuo sigue siendo independiente.
+5. Para revertir, bloquea la operación normal y confirma reposo primero. Restaura backend y frontend compatibles con el mismo firmware. El firmware v2 rechaza backend sin la versión de mapa y el backend v2 bloquea la entrega de movimiento a firmware antiguo. Conserva las filas v2 si ya tienen referencias históricas.
+
+El historial pagina los ACK y las ejecuciones continuas. Las filas nuevas se distinguen por su identidad de catálogo sin alterar filas anteriores. La comprobación del almacenamiento real, de los permisos efectivos y de los campos disponibles de usuario, dispositivo y sesión queda a cargo de la verificación en EC2 y RDS.

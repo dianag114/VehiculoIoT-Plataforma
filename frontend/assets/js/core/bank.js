@@ -1,3 +1,5 @@
+import { isPhysicalMovement } from '../control/command-catalog.js?v=mapa-v2';
+
 const STOP_WINDOW_MS = 15000;
 
 export function mountBank({ eligible, ready, pulse }) {
@@ -65,8 +67,7 @@ export function mountBank({ eligible, ready, pulse }) {
     if (!canSelect()) return false;
     const number = Number(value);
 
-    if (!Number.isInteger(number) ||
-        number < 1 || number > 8) return false;
+    if (!Number.isInteger(number) || !isPhysicalMovement(number)) return false;
 
     if (![...code.options].some(
         option => Number(option.value) === number

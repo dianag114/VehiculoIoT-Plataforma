@@ -1,24 +1,24 @@
 import { createJoystick } from './joystick.js?v=diana-final-20261210';
-import { commandKeys, labels, virtualCabinLabels } from './command-catalog.js';
+import { commandKeys, labels } from './command-catalog.js?v=mapa-v2';
 
 const views = { manual: 'control', vision: 'gestos', sensor: 'giroscopio', voice: 'voz' };
 const assets = new URL('../../', import.meta.url);
-const release = '?v=mandos-20261214';
+const release = '?v=mapa-v2';
 
 function icons(root) {
   globalThis.lucide?.createIcons({ root, attrs: { 'aria-hidden': 'true' } });
 }
 
 const loaders = {
-  vision: () => import('../gestos/camera-panel.js?v=mandos-20261214'),
-  sensor: () => import('../giroscopio/sensor-panel.js?v=validacion-20261214'),
-  voice: () => import('../voz/voice-panel.js?v=mandos-20261214'),
+  vision: () => import('../gestos/camera-panel.js?v=mapa-v2'),
+  sensor: () => import('../giroscopio/sensor-panel.js?v=mapa-v2'),
+  voice: () => import('../voz/voice-panel.js?v=mapa-v2'),
 };
 
 const movementButtons = {
-  forward: 'Avanzar', reverse: 'Retroceder', tracksLeft: 'Girar izquierda',
-  tracksRight: 'Girar derecha', raise: 'Subir brazo', lower: 'Bajar brazo',
-  openBucket: 'Abrir pala', closeBucket: 'Cerrar pala',
+  forward: 'Avanzar', reverse: 'Retroceder', tracksLeft: 'Girar orugas izquierda',
+  tracksRight: 'Girar orugas derecha', raise: 'Subir brazo', lower: 'Bajar brazo',
+  cabinLeft: 'Girar cabina izquierda', cabinRight: 'Girar cabina derecha',
 };
 
 function mountAccessories(root, bridge) {
@@ -30,32 +30,28 @@ function mountAccessories(root, bridge) {
   grid.className = 'button-grid';
   legend.textContent = 'Accesorios';
   group.append(legend, grid);
-  const controls = ['luz', 'sonido'].map((key, index) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'button soft';
-    button.setAttribute('aria-label', index === 0 ? 'Luz' : 'Música');
-    button.addEventListener('click', () => {
-      const state = bridge.accessoryState();
-      if (state) bridge.dispatch((state[key] ? 'apagar ' : 'encender ') + key);
-    });
-    const icon = document.createElement('i');
-    icon.dataset.lucide = index === 0 ? 'lightbulb' : 'music';
-    const text = document.createElement('span');
-    button.append(icon, text);
-    grid.append(button);
-    return { key, button, text, label: index === 0 ? 'Luz' : 'Música' };
-  });
+  const controls = [];
+  for (const [key, label] of [['luz', 'Luz'], ['sonido', 'Música']]) {
+    for (const action of ['encender', 'apagar']) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'button soft';
+      button.textContent = (action === 'encender' ? 'Encender ' : 'Apagar ') + label.toLowerCase();
+      button.addEventListener('click', () => bridge.dispatch(action + ' ' + key));
+      grid.append(button);
+      controls.push({ key, action, button });
+    }
+  }
   root.getElementById('motion-buttons').after(group);
   return () => {
     const state = bridge.accessoryState();
-    for (const { key, button, text, label } of controls) {
-      button.disabled = !state || !bridge.canPropose('encender ' + key);
-      if (state) button.setAttribute('aria-pressed', String(state[key]));
-      else button.removeAttribute('aria-pressed');
-      text.textContent = label + (state ? (state[key] ? ' · encendida' : ' · apagada') : ' · pendiente de verificar');
+    for (const { key, action, button } of controls) {
+      button.disabled = !bridge.canPropose(action + ' ' + key);
+      const selected = state[key] !== null && state[key] === (action === 'encender');
+      button.classList.toggle('command-selected', selected);
     }
   };
+
 }
 
 export async function mountPractice(method, host, bridge) {
@@ -82,15 +78,8 @@ export async function mountPractice(method, host, bridge) {
   const stick = root.getElementById('joystick');
   const stickStatus = root.getElementById('stick-state');
   const movementStatus = root.getElementById('movement-status');
-  function movementLabel(key) {
-    if (!bridge.isVirtual() && bridge.hasCabinMapping()) {
-      if (key === 'tracksLeft') return 'Girar cabina izquierda';
-      if (key === 'tracksRight') return 'Girar cabina derecha';
-    }
-    return movementButtons[key];
-  }
   const joystick = createJoystick(stick, root.getElementById('knob'), key => {
-    stickStatus.textContent = movementLabel(key) ?? 'Neutral';
+    stickStatus.textContent = movementButtons[key] ?? 'Neutral';
     if (key) {
       if (!bridge.moveJoystick(key) && bridge.canPropose(key)) bridge.dispatch(key);
     } else {
@@ -106,10 +95,10 @@ export async function mountPractice(method, host, bridge) {
     const icon = document.createElement('i');
     const arrows = { forward: 'arrow-up', reverse: 'arrow-down', tracksLeft: 'arrow-left',
       tracksRight: 'arrow-right', raise: 'chevron-up', lower: 'chevron-down',
-      openBucket: 'move-horizontal', closeBucket: 'minimize-2' };
+      cabinLeft: 'rotate-ccw', cabinRight: 'rotate-cw' };
     icon.dataset.lucide = arrows[key];
     const text = document.createElement('span');
-    text.textContent = movementLabel(key);
+    text.textContent = movementButtons[key];
     element.append(icon, text);
     let pointer;
     let keyboard;
@@ -151,11 +140,10 @@ export async function mountPractice(method, host, bridge) {
       refreshAccessories();
       for (const { key, element, text, holding } of buttons) {
         element.disabled = !holding() && !bridge.canPropose(key);
-        const label = movementLabel(key);
+        const label = movementButtons[key];
         if (text.textContent !== label) text.textContent = label;
         const code = commandKeys.manual[key];
-        const requested = !bridge.isVirtual() && bridge.hasCabinMapping() && (code === 3 || code === 4)
-          ? virtualCabinLabels[code + 7] : labels[code];
+        const requested = labels[code];
         element.classList.toggle('command-selected', telemetry?.requested === requested);
       }
       const movement = buttons.find(({ element }) => element.classList.contains('command-selected'));

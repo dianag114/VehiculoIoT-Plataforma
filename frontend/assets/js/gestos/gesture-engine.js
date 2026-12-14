@@ -158,12 +158,7 @@ function relativeRoll(roll, neutralRoll) {
 }
 
 function poseGesture(hand, neutral, commands, profile, settings, previous) {
-  if (commands === mechanisms) {
-    const pinchThreshold = previous === 'CERRAR_PALA' ? settings.pinchExitRatio : settings.pinchEnterRatio;
-    const pinch = hand.pinchShape && hand.pinchRatio <= pinchThreshold;
-    if (pinch) return 'CERRAR_PALA';
-    if (hand.vShape) return 'ABRIR_PALA';
-  }
+  if (hand.pinchShape && hand.pinchRatio <= settings.pinchExitRatio || hand.vShape) return null;
   if (hand.indexDirection) return commands[hand.indexDirection];
   if (!hand.open) return null;
   const roll = relativeRoll(hand.inclination.roll, neutral.roll);

@@ -1,5 +1,5 @@
-import { startVision } from './vision-input.js?v=mandos-20261214';
-import { sensitivity } from './gesture-config.js?v=mandos-20261214';
+import { startVision } from './vision-input.js?v=mapa-v2';
+import { sensitivity } from './gesture-config.js?v=mapa-v2';
 
 export function mount(root, bridge) {
   const $ = id => root.getElementById(id);
