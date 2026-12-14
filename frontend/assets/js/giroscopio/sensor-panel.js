@@ -130,8 +130,10 @@ export function mount(host, bridge) {
     function showCommand(key) {
       const cabin = { cabinLeft: 'GIRAR CABINA IZQUIERDA', cabinRight: 'GIRAR CABINA DERECHA' };
       const trackTurn = mode.value === 'drive' && (key === 'left' || key === 'right');
-      if (trackTurn && !bridge.isVirtual()) {
-        gesture.textContent = 'Giro de orugas disponible en el gemelo';
+      if (trackTurn && !bridge.isVirtual() && !bridge.hasTrackTurnMapping()) {
+        gesture.textContent = bridge.hasCabinMapping()
+          ? 'Las salidas laterales de esta unidad están mapeadas a la cabina'
+          : 'Giro físico de orugas pendiente de verificación';
         return;
       }
       const label = labels[commandKeys.sensor[key]] || (bridge.isVirtual() || bridge.hasCabinMapping() ? cabin[key] : undefined);

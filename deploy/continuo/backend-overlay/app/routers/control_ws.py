@@ -134,13 +134,19 @@ def physical_release_validated():
     return os.getenv("IOT_PHYSICAL_RELEASE_VALIDATED") == "1"
 
 
+def verified_turn_mechanism():
+    value = os.getenv("IOT_VERIFIED_TURN_MECHANISM", "")
+    return value if value in ("cabina", "orugas") else None
+
+
 def physical_movement_codes():
     if not physical_release_validated():
         return ()
     configured = {value.strip() for value in os.getenv("IOT_PHYSICAL_MOVEMENT_CODES", "1,2").split(",")}
     if not configured <= {str(code) for code in CONTINUOUS_CODES}:
         return ()
-    return tuple(code for code in CONTINUOUS_CODES if str(code) in configured)
+    return tuple(code for code in CONTINUOUS_CODES
+                 if str(code) in configured and (code not in (3, 4) or verified_turn_mechanism()))
 
 
 @router.get("/api/control/modo")
@@ -150,6 +156,7 @@ def control_mode(person=Depends(current)):
     return {"modo": "wss", "parada_habilitada": True,
             "movimiento_habilitado": physical_release_validated(),
             "movimientos_fisicos": list(physical_movement_codes()),
+            "giro_verificado_unidad_1": verified_turn_mechanism(),
             "continuo_configurado": os.getenv("IOT_WSS_CONTINUOUS_ENABLED") == "1",
             "movimientos_continuos_configurados": list(configured_continuous_codes()),
             "movimientos_continuos": list(continuous_codes(devices.get(1))),
@@ -166,6 +173,8 @@ def catalog_command(db, vehicle_id, command_id):
 
 def physical_command(db, vehicle_id, command_id):
     cmd = catalog_command(db, vehicle_id, command_id)
+    if cmd.codigo in (3, 4) and vehicle_id != 1:
+        raise HTTPException(403, "El mecanismo de giro de esta unidad no está verificado")
     if cmd.codigo != 9 and cmd.codigo not in physical_movement_codes():
         raise HTTPException(403, "Este canal está pendiente de validación física")
     return cmd

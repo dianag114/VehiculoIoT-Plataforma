@@ -1,13 +1,13 @@
 import { mountDashboard } from './administracion/dashboard.js';
 import { createOperationSession } from './core/operation-session.js?v=diana-flash-local';
 import { readableCommand, readableDate } from './monitoreo/format.js';
-import { api } from './core/api-client.js?v=diana-historial-20261210';
+import { api } from './core/api-client.js?v=mandos-20261214';
 import { operationOrigin } from './core/config.js?v=diana-historial-20261210';
 import { hasVerifiedSafetyContract } from './core/physical-release.js?v=diana-stop-20261209';
 import { monitorChannel, controlChannel } from './core/ws-client.js?v=diana-inicio-continuo';
 import { mountBank } from './core/bank.js?v=diana-final-20261210';
-import { commandKeys, labels, virtualVoiceCodes, virtualCabinLabels } from './control/command-catalog.js?v=diana-sensores-20261210';
-import { mountPractice } from './control/modalities.js?v=diana-posturas';
+import { commandKeys, labels, virtualVoiceCodes, virtualCabinLabels } from './control/command-catalog.js?v=mandos-20261214';
+import { mountPractice } from './control/modalities.js?v=validacion-20261214';
 import { mountResources } from './administracion/resources.js?v=diana-continuo';
 import { mountLogin } from './auth/login.js';
 import { mountNavigation } from './core/router.js?v=diana-controles-20261210';
@@ -43,6 +43,8 @@ let checkingAccess = false;
 let refreshing;
 let refreshQueued = false;
 let historicId = null;
+let historyCursor = null;
+let historyRequest = 0;
 const physicalReplays = [];
 let replayTimer;
 const virtualAccessories = { luz: false, sonido: false };
@@ -81,7 +83,10 @@ let virtualSequence = 0;
 const virtualCabin = { cabinLeft: 10, cabinRight: 11 };
 // Vehículo 1, mapa confirmado del 74HC595: Q2 izquierda y Q3 derecha.
 const cabinOutputs = Object.freeze({ 3: 10, 4: 11 });
-const hasCabinMapping = () => Number(selected?.id_vehiculo) === 1;
+const verifiedTurnMechanism = () => Number(selected?.id_vehiculo) === 1
+  ? releaseConfiguration?.giro_verificado_unidad_1 : undefined;
+const hasCabinMapping = () => verifiedTurnMechanism() === 'cabina';
+const hasTrackTurnMapping = () => verifiedTurnMechanism() === 'orugas';
 const displayedPhysicalCode = code => hasCabinMapping() ? (cabinOutputs[code] ?? code) : code;
 const physicalLabel = code => virtualCabinLabels[displayedPhysicalCode(code)] ?? labels[code];
 const virtualLabels = { ...labels, ...virtualCabinLabels,
@@ -167,7 +172,7 @@ function ready() {
 
 function stopAvailable() {
   return releaseConfiguration?.parada_habilitada === true && eligible() &&
-    channel?.isReady() && typeof user.csrf === 'string' && Boolean(user.csrf);
+    channel?.isReady() === true && typeof user.csrf === 'string' && Boolean(user.csrf);
 }
 
 function refreshControls() {
@@ -273,6 +278,7 @@ function replayConfirmedMotion(code) {
 }
 
 function closeMonitoring() {
+  resetHistoryBrowser();
   stopPhysicalReplay();
   clearTimeout(reconnectTimer);
   clearInterval(monitorTimer);
@@ -367,11 +373,11 @@ async function verifyUnits() {
 }
 
 function isDeviceAck(item) {
-  return item.origen === 'ESP8266_ACK' || item.origen?.startsWith('ESP8266_ACK:');
+  return item?.origen === 'ESP8266_ACK' || (typeof item?.origen === 'string' && item.origen.startsWith('ESP8266_ACK:'));
 }
 
-function renderPhysicalHistory(history) {
-  rows('history', history.slice(0, 10).map(item => ({
+function renderPhysicalHistory(history, target = 'history') {
+  rows(target, history.map(item => ({
     comando: readableCommand(physicalLabel(Number(item.codigo)) ?? item.comando),
     modalidad: modalityNames[item.modalidad ?? item.origen.split(':')[1]] ?? '—',
     fecha_hora: [item.fecha_hora_utc ?? item.fecha_hora, item.fecha_fin_utc]
@@ -380,8 +386,60 @@ function renderPhysicalHistory(history) {
       CONTINUO_INTERRUMPIDO: 'Interrumpido' })[item.estado] ?? 'Confirmado',
     confirmacion: 'ESP8266 · ACK',
   })), ['comando', 'modalidad', 'fecha_hora', 'estado', 'confirmacion']);
-  $('empty').textContent = history.length ? '' : 'Sin movimientos físicos confirmados';
+  if (target === 'history') $('empty').textContent = history.length ? '' : 'Sin movimientos físicos confirmados';
 }
+
+function resetHistoryBrowser() {
+  historyRequest += 1;
+  historyCursor = null;
+  $('physical-history').hidden = true;
+  $('history-open').disabled = false;
+  $('history-next').disabled = true;
+  rows('history-page', [], []);
+}
+
+async function loadPhysicalHistory(before = null) {
+  if (!selected || transition || monitorForbidden || !operationOrigin) return;
+  const request = ++historyRequest;
+  const current = epoch;
+  $('physical-history').hidden = false;
+  $('history-open').disabled = $('history-next').disabled = true;
+  $('history-page-status').textContent = 'Consultando historial…';
+  try {
+    const page = await api.physicalHistory(selected.id_vehiculo, before);
+    if (request !== historyRequest || current !== epoch) return;
+    if (!Array.isArray(page.movimientos)) throw new Error('Respuesta de historial no válida');
+    const movements = page.movimientos.filter(isDeviceAck);
+    renderPhysicalHistory(movements, 'history-page');
+    historyCursor = page.siguiente;
+    $('history-page-status').textContent = movements.length
+      ? (historyCursor ? 'Hay movimientos anteriores.' : 'Última página disponible.')
+      : 'Sin movimientos físicos confirmados.';
+  } catch (error) {
+    if (request !== historyRequest || current !== epoch) return;
+    if (error.status === 401) {
+      expireSession();
+      return;
+    }
+    if (error.status === 403) {
+      resetHistoryBrowser();
+      void refreshMonitor();
+      return;
+    }
+    $('history-page-status').textContent = error.status === 404
+      ? 'El servidor aún no ofrece el historial paginado.' : error.message;
+  } finally {
+    if (request === historyRequest && current === epoch) {
+      $('history-open').disabled = false;
+      $('history-next').disabled = !historyCursor;
+    }
+  }
+}
+
+$('history-open').addEventListener('click', () => void loadPhysicalHistory());
+$('history-next').addEventListener('click', () => {
+  if (historyCursor) void loadPhysicalHistory(historyCursor);
+});
 
 function presentContinuousState(entries) {
   const live = entries.find(item => item.estado === 'CONTINUO_ACTIVO' && item.confirmado === true);
@@ -441,7 +499,7 @@ async function refreshMonitor(generation = epoch) {
     if (historyResult.status === 'rejected') throw historyResult.reason;
     const history = historyResult.value;
     const confirmedHistory = history.filter(isDeviceAck);
-    renderPhysicalHistory(confirmedHistory);
+    renderPhysicalHistory(confirmedHistory.slice(0, 10));
     const acknowledgments = confirmedHistory.filter(item => Number.isSafeInteger(Number(item.id_historial)))
       .sort((a, b) => Number(b.id_historial) - Number(a.id_historial));
     const latest = acknowledgments[0];
@@ -469,6 +527,7 @@ async function refreshMonitor(generation = epoch) {
     }
     if (error.status === 403) {
       monitorForbidden = true;
+      resetHistoryBrowser();
       $('reported').textContent = '—';
       $('updated').textContent = 'Sin acceso';
       rows('history', [], []);
@@ -723,12 +782,15 @@ function commandFor(origin, key) {
     origin === 'voice' ? virtualVoiceCodes[key] :
     origin === 'vision' && (key === 10 || key === 11) ? key : undefined;
   if (virtualMode) {
-    return regular ?? cabin ?? (origin === 'vision' && [10, 11, 15, 16].includes(key) ? key : undefined);
+    return regular ?? cabin;
   }
-  if (!hasCabinMapping()) return regular;
+  if (!hasCabinMapping()) {
+    if (cabinOutputs[regular] && !hasTrackTurnMapping()) return undefined;
+    return regular;
+  }
   if (cabin) return cabin === cabinOutputs[3] ? 3 : 4;
-  // Las inclinaciones y gestos de orugas no deben accionar la cabina física.
-  if ((origin === 'sensor' || origin === 'vision') && cabinOutputs[regular]) return undefined;
+  // Los giros de orugas de las modalidades sensoriales y de Ruki no son órdenes de cabina.
+  if (origin !== 'manual' && cabinOutputs[regular]) return undefined;
   return regular;
 }
 
@@ -742,6 +804,7 @@ function canUseContinuous(code) {
 }
 
 function physicalCodeAllowed(code) {
+  if (cabinOutputs[code] && !hasCabinMapping() && !hasTrackTurnMapping()) return false;
   const allowed = releaseConfiguration?.movimientos_fisicos;
   return !Array.isArray(allowed) || allowed.includes(code);
 }
@@ -783,7 +846,7 @@ function endContinuousInput() {
 function startContinuousInput(code, modality, duration) {
   const authorization = operationSession.orderId();
   if (continuousInput || activeOrder || stopOrder || physicalNeedsStop ||
-      !armed || !ready() || !authorization || !commands.has(code)) return false;
+      !armed || !ready() || !authorization || !commands.has(code) || !physicalCodeAllowed(code)) return false;
   const input = continuousInput = { id: crypto.randomUUID(), socket: channel, csrf: user.csrf, ending: false };
   update({ requested: physicalLabel(code), result: 'Esperando confirmación del ESP8266' });
 
@@ -894,6 +957,7 @@ function createBridge(name) {
     },
     isVirtual: () => virtualMode,
     hasCabinMapping,
+    hasTrackTurnMapping,
     accessoryState: () => virtualMode ? { ...virtualAccessories } : null,
     openDemos: () => navigation.go('demos'),
     canPropose(key) {
@@ -931,6 +995,7 @@ function createBridge(name) {
         return;
       }
 
+      queuedJoystickCode = undefined;
       if (continuousInput) {
         endContinuousInput();
       } else if (physicalNeedsStop) {

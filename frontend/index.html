@@ -153,6 +153,15 @@
           <tbody id="history"></tbody>
         </table></div>
         <p id="empty" class="muted">Sin registros consultados</p>
+        <button id="history-open" type="button">Consultar historial físico</button>
+        <section id="physical-history" hidden aria-label="Historial físico paginado">
+          <p id="history-page-status" class="muted" role="status"></p>
+          <div class="table-wrap"><table>
+            <thead><tr><th scope="col">Movimiento</th><th scope="col">Modalidad</th><th scope="col">Fecha y hora de México</th><th scope="col">Estado</th><th scope="col">Confirmación</th></tr></thead>
+            <tbody id="history-page"></tbody>
+          </table></div>
+          <button id="history-next" type="button" disabled>Movimientos anteriores</button>
+        </section>
         <h3>Últimos 10 movimientos virtuales de esta sesión</h3>
         <div class="table-wrap"><table>
           <thead><tr><th scope="col">Movimiento</th><th scope="col">Modalidad</th><th scope="col">Fecha y hora de México</th><th scope="col">Estado</th></tr></thead>
@@ -221,6 +230,6 @@
   </main>
   </div>
   <footer>Desarrollado por Diana Laura González Rivera · 2026.</footer>
-  <script type="module" src="./assets/js/app.js?v=diana-flash-local"></script>
+  <script type="module" src="./assets/js/app.js?v=validacion-20261214"></script>
 </body>
 </html>

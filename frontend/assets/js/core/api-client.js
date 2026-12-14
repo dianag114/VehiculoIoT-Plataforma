@@ -1,4 +1,4 @@
-import { API_BASE, endpoints } from './config.js?v=diana-historial-20261210';
+import { API_BASE, endpoints } from './config.js?v=mandos-20261214';
 
 export async function request(path, {
   method = 'GET', body, signal, csrf, credentials = 'include',
@@ -39,5 +39,6 @@ export const api = Object.freeze({
   commands: id => request(endpoints.commands(id)),
   state: id => request(endpoints.state(id)),
   history: id => request(endpoints.history(id)),
+  physicalHistory: (id, before) => request(endpoints.physicalHistory(id, before)),
   mode: () => request(endpoints.mode),
 });

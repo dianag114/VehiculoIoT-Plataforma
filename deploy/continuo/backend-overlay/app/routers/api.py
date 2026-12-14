@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Query, Depends
 from app.access.permissions import operational_access, visible_ids
 from app.access.db import get_db, Session
 from app.access.models import Command, Execution
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from app.routers.control_ws import ACK_ORIGIN, CONTINUOUS_PREFIX, MODALITIES, device_is_online, enabled as physical_wss_enabled
 from pydantic import BaseModel, Field
 
@@ -300,43 +300,102 @@ def actualizar_estado(id_vehiculo: int, datos: EstadoActualizar):
 # HISTORIAL DE COMANDOS
 # =========================================================
 
+def utc_timestamp(timestamp):
+    if timestamp.tzinfo is None:
+        return timestamp.replace(tzinfo=timezone.utc)
+    return timestamp.astimezone(timezone.utc)
+
+
+def normalize_pulse(row):
+    origin, _, modality = row["origen"].partition(":")
+    if origin == ACK_ORIGIN:
+        row["origen"] = origin
+        row["modalidad"] = modality if modality in MODALITIES else None
+        timestamp = row["fecha_hora"]
+        if isinstance(timestamp, datetime):
+            row["fecha_hora_utc"] = utc_timestamp(timestamp)
+    return row
+
+
+def history_key(row):
+    timestamp = row.get("fecha_hora_utc") or datetime.fromisoformat(row["fecha_hora"])
+    stable_id = (f'C{row["id_ejecucion"]}' if "id_ejecucion" in row
+                 else f'P{int(row["id_historial"]):020d}')
+    return utc_timestamp(timestamp), stable_id
+
+
+def physical_history(id_vehiculo, limit, before=None):
+    # El procedimiento conserva el historial de pulsos del esquema legado.
+    rows = [normalize_pulse(row) for row in ejecutar_sp("sp_obtener_historial", (id_vehiculo,))
+            if row["origen"].partition(":")[0] == ACK_ORIGIN]
+    if before:
+        rows = [row for row in rows if history_key(row) < before]
+
+    statement = (select(Execution, Command.codigo, Command.nombre)
+        .join(Command, Command.id_comando == Execution.command_id)
+        .where(Execution.vehicle_id == id_vehiculo,
+               Execution.idempotency.like(CONTINUOUS_PREFIX + "%"),
+               Execution.reportado.is_(True)))
+    if before:
+        timestamp, stable_id = before
+        timestamp = timestamp.replace(tzinfo=None)
+        same_instant = Execution.creado == timestamp
+        if stable_id.startswith("C"):
+            same_instant = and_(same_instant, Execution.id < stable_id[1:])
+        statement = statement.where(or_(Execution.creado < timestamp, same_instant))
+
+    with Session() as db:
+        movements = db.execute(statement.order_by(Execution.creado.desc(), Execution.id.desc()).limit(limit)).all()
+    for order, code, name in movements:
+        ended = None if order.estado == "CONTINUO_ACTIVO" else utc_timestamp(order.actualizado)
+        rows.append({"id_ejecucion": order.id, "codigo": code, "comando": name,
+                     "origen": ACK_ORIGIN, "modalidad": order.idempotency.partition(":")[2],
+                     "fecha_hora_utc": utc_timestamp(order.creado), "fecha_fin_utc": ended,
+                     "estado": order.estado})
+    return sorted(rows, key=history_key, reverse=True)[:limit]
+
+
 @router.get("/vehiculos/{id_vehiculo}/historial")
 def consultar_historial(
     id_vehiculo: int,
     limite: int = Query(default=10, ge=1, le=10),
     fisico: bool = False,
+    p=Depends(operational_access),
+    db=Depends(get_db),
 ):
-    filas = ejecutar_sp("sp_obtener_historial", (id_vehiculo,))
+    if id_vehiculo not in visible_ids(db, p):
+        raise HTTPException(403, "Historial restringido para esta unidad")
     if fisico:
-        filas = [row for row in filas if row["origen"].partition(":")[0] == ACK_ORIGIN]
+        return physical_history(id_vehiculo, limite)
+    return [normalize_pulse(row) for row in ejecutar_sp("sp_obtener_historial", (id_vehiculo,))[:limite]]
 
-    # El procedimiento ya ordena el historial del más reciente
-    # al más antiguo. La API devuelve como máximo diez registros.
-    for row in filas[:limite]:
-        origin, _, modality = row["origen"].partition(":")
-        if origin == ACK_ORIGIN:
-            row["origen"] = origin
-            row["modalidad"] = modality if modality in MODALITIES else None
-            timestamp = row["fecha_hora"]
-            if isinstance(timestamp, datetime):
-                row["fecha_hora_utc"] = timestamp.replace(tzinfo=timezone.utc) if timestamp.tzinfo is None else timestamp
-    if not fisico:
-        return filas[:limite]
-    with Session() as db:
-        movements = db.execute(select(Execution, Command.codigo, Command.nombre)
-            .join(Command, Command.id_comando == Execution.command_id)
-            .where(Execution.vehicle_id == id_vehiculo,
-                   Execution.idempotency.like(CONTINUOUS_PREFIX + "%"),
-                   Execution.reportado.is_(True))
-            .order_by(Execution.creado.desc()).limit(limite)).all()
-        for order, code, name in movements:
-            start = order.creado.replace(tzinfo=timezone.utc)
-            ended = order.actualizado.replace(tzinfo=timezone.utc) if order.estado != "CONTINUO_ACTIVO" else None
-            filas.append({"id_ejecucion": order.id, "codigo": code, "comando": name,
-                          "origen": ACK_ORIGIN, "modalidad": order.idempotency.partition(":")[2],
-                          "fecha_hora_utc": start, "fecha_fin_utc": ended, "estado": order.estado})
-    filas.sort(key=lambda row: str(row.get("fecha_hora_utc") or row["fecha_hora"]), reverse=True)
-    return filas[:limite]
+
+@router.get("/vehiculos/{id_vehiculo}/historial/fisico")
+def consultar_historial_fisico(
+    id_vehiculo: int,
+    limite: int = Query(default=20, ge=1, le=50),
+    antes: Optional[str] = Query(default=None, max_length=100),
+    p=Depends(operational_access),
+    db=Depends(get_db),
+):
+    if id_vehiculo not in visible_ids(db, p):
+        raise HTTPException(403, "Historial restringido para esta unidad")
+    before = None
+    if antes is not None:
+        try:
+            timestamp, key = antes.split("|", 1)
+            timestamp = datetime.fromisoformat(timestamp)
+            if timestamp.tzinfo is None or key[:1] not in ("C", "P") or len(key) < 2:
+                raise ValueError()
+            before = utc_timestamp(timestamp), key
+        except (ValueError, OverflowError):
+            raise HTTPException(422, "Cursor de historial no válido") from None
+    entries = physical_history(id_vehiculo, limite + 1, before)
+    cursor = None
+    if len(entries) > limite:
+        timestamp, key = history_key(entries[limite - 1])
+        cursor = f"{timestamp.isoformat()}|{key}"
+    return {"movimientos": entries[:limite], "siguiente": cursor}
 
 
 @router.post("/historial", status_code=201)

@@ -1,4 +1,4 @@
-import { defaultSensitivity, gestureSettings, sensitivity } from './gesture-config.js';
+import { defaultSensitivity, gestureSettings, sensitivity } from './gesture-config.js?v=mandos-20261214';
 
 const fingers = {
   thumb: [1, 2, 3, 4],
@@ -10,7 +10,7 @@ const fingers = {
 const longFingers = ['index', 'middle', 'ring', 'pinky'];
 const degrees = 180 / Math.PI;
 const steering = Object.freeze({ left: 'ORUGAS_IZQUIERDA', right: 'ORUGAS_DERECHA', up: 'ADELANTE', down: 'ATRÁS' });
-const mechanisms = Object.freeze({ left: 'TORRETA_IZQUIERDA', right: 'TORRETA_DERECHA', up: 'DESCARGAR' });
+const mechanisms = Object.freeze({ left: 'TORRETA_IZQUIERDA', right: 'TORRETA_DERECHA', up: 'SUBIR_BRAZO', down: 'BAJAR_BRAZO' });
 
 function vector(from, to) {
   return { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
@@ -65,14 +65,18 @@ export function measureHand(landmarks, { aspectRatio = 1, settings = gestureSett
   const extended = states.filter((state) => state === 'extended').length;
   const flexed = states.filter((state) => state === 'flexed').length;
   const index = vector(points[5], points[8]);
-  const upperIndex = vector(points[6], points[8]);
-  const indexOnly = states[0] === 'extended' && extended === 1 && flexed >= 2;
+  const indexOnly = states[0] === 'extended' && extended === 1 && flexed === 3;
   const verticalIndex = indexOnly && Math.abs(index.y) > Math.hypot(index.x, index.y) * settings.indexVerticalRatio;
+  const vShape = states[0] === 'extended' && states[1] === 'extended' &&
+    states[2] === 'flexed' && states[3] === 'flexed' &&
+    jointAngle(points[8], points[0], points[12]) >= settings.vAngle &&
+    length(vector(points[8], points[12])) / palmLength >= settings.vSeparation;
   const pinchRatio = length(vector(points[4], points[8])) / palmLength;
   // En la pinza la punta del índice sobresale de su nudillo. En un puño se recoge.
   const palmInImage = palm.x ** 2 + palm.y ** 2;
   const indexBeyondKnuckle = index.x * palm.x + index.y * palm.y > palmInImage * settings.pinchIndexProjection;
-  const pinchShape = indexBeyondKnuckle && digits.index.reach >= settings.pinchIndexReach;
+  const pinchShape = indexBeyondKnuckle && digits.index.reach >= settings.pinchIndexReach &&
+    (states[0] !== 'flexed' || digits.thumb.state !== 'flexed');
   return {
     palmLength,
     center: {
@@ -86,15 +90,10 @@ export function measureHand(landmarks, { aspectRatio = 1, settings = gestureSett
     pinchRatio,
     pinchShape,
     fingers: digits,
-    fist: flexed >= 3 && extended === 0 && !pinchShape,
-    open: extended >= 3 && !(pinchShape && pinchRatio <= settings.pinchExitRatio),
-    indexOnly,
+    fist: flexed === 4 && !(pinchShape && pinchRatio <= settings.pinchExitRatio),
+    open: extended === 4 && !(pinchShape && pinchRatio <= settings.pinchExitRatio),
+    vShape,
     indexDirection: verticalIndex ? (index.y < 0 ? 'up' : 'down') : null,
-    steeringIndex: !verticalIndex && flexed >= 2 && states.slice(1).every(state => state !== 'extended') &&
-      digits.index.reach >= 0.78 && digits.index.angles.every(angle => angle !== null && angle >= 132) &&
-      Math.abs(index.y) >= palmLength * 0.25 &&
-      Math.abs(index.y) >= Math.hypot(index.x, index.y) * 0.62 &&
-      Math.sign(index.y) === Math.sign(upperIndex.y) ? (index.y < 0 ? 'up' : 'down') : null,
     heuristicConfidence: states.filter((state) => state !== 'uncertain').length / states.length,
   };
 }
@@ -111,9 +110,8 @@ function bySide(measured, side, settings) {
     handedness.side === side && handedness.score >= settings.minHandednessScore)?.geometry;
 }
 
-function controlHands(measured, settings, mode) {
+function controlHands(measured, settings) {
   if (measured.some(({ geometry }) => !geometry)) return null;
-  if (mode !== 'auto') return measured.length === 1 ? { single: measured[0].geometry } : null;
 
   const left = bySide(measured, 'Left', settings);
   const right = bySide(measured, 'Right', settings);
@@ -125,9 +123,9 @@ function neutralHand({ center, palmLength, inclination }) {
   return { ...center, palmLength, roll: inclination.roll };
 }
 
-export function calibrateNeutral(hands, { aspectRatio = 1, settings = gestureSettings, mode = 'auto' } = {}) {
+export function calibrateNeutral(hands, { aspectRatio = 1, settings = gestureSettings } = {}) {
   if (hands.length < 1 || hands.length > 2) return null;
-  const tracked = controlHands(measureHands(hands, { aspectRatio, settings }), settings, mode);
+  const tracked = controlHands(measureHands(hands, { aspectRatio, settings }), settings);
   if (!tracked) return null;
   const entries = Object.entries(tracked);
   if (!entries.every(([, hand]) => hand.open)) return null;
@@ -160,10 +158,14 @@ function relativeRoll(roll, neutralRoll) {
 }
 
 function poseGesture(hand, neutral, commands, profile, settings, previous) {
-  if (hand.indexDirection) return commands[hand.indexDirection] ?? null;
-  const pinchThreshold = previous === 'EXCAVAR' ? settings.pinchExitRatio : settings.pinchEnterRatio;
-  if (commands === mechanisms && hand.pinchShape && hand.pinchRatio <= pinchThreshold) return 'EXCAVAR';
-  if (!hand.open) return commands === steering ? steering[hand.steeringIndex] ?? null : null;
+  if (commands === mechanisms) {
+    const pinchThreshold = previous === 'CERRAR_PALA' ? settings.pinchExitRatio : settings.pinchEnterRatio;
+    const pinch = hand.pinchShape && hand.pinchRatio <= pinchThreshold;
+    if (pinch) return 'CERRAR_PALA';
+    if (hand.vShape) return 'ABRIR_PALA';
+  }
+  if (hand.indexDirection) return commands[hand.indexDirection];
+  if (!hand.open) return null;
   const roll = relativeRoll(hand.inclination.roll, neutral.roll);
   // El video y el Canvas se muestran en espejo. Un giro positivo apunta a la izquierda visible.
   const tilt = roll > 0 ? commands.left : commands.right;
@@ -173,7 +175,7 @@ function poseGesture(hand, neutral, commands, profile, settings, previous) {
 
 export function interpret(hands, {
   aspectRatio = 1, settings = gestureSettings, neutral = null, previous = null,
-  active = null, mode = 'auto', profile = sensitivity[defaultSensitivity],
+  active = null, profile = sensitivity[defaultSensitivity],
 } = {}) {
   const measured = measureHands(hands, { aspectRatio, settings });
   const result = (kind, reason, gesture = null) => ({ kind, reason, gesture, hands: measured });
@@ -186,24 +188,18 @@ export function interpret(hands, {
     return result('lost', 'Muestra una mano a la cámara');
   }
 
-  const tracked = controlHands(measured, settings, mode);
-  if (!tracked) {
-    const hint = mode === 'auto'
-      ? 'Gira la palma hacia la cámara o elige una función para tu mano'
-      : 'Muestra una sola mano para la función seleccionada';
-    return result('ambiguous', hint);
-  }
+  const tracked = controlHands(measured, settings);
+  if (!tracked) return result('ambiguous', 'Orienta las palmas hacia la cámara');
   if (!neutral) return result('calibration', 'Mano detectada. Colócala recta para calibrar');
   const usable = Object.entries(tracked).filter(([key]) => neutral[key]);
   if (!usable.length) return result('lost', 'Vuelve a mostrar la mano calibrada');
-  if (active && mode === 'auto') {
+  if (active) {
     const activeSide = Object.values(steering).includes(active) ? 'left' : 'right';
     if (!tracked[activeSide]) return result('lost', 'Se perdió la mano que controlaba el movimiento');
   }
 
   const candidates = usable.map(([side, hand]) => {
-    const drives = side === 'left' || (side === 'single' && mode === 'orugas');
-    return poseGesture(hand, neutral[side], drives ? steering : mechanisms, profile, settings, previous);
+    return poseGesture(hand, neutral[side], side === 'left' ? steering : mechanisms, profile, settings, previous);
   }).filter(Boolean);
 
   if (candidates.length > 1) return result('ambiguous', 'Mueve una sola mano');

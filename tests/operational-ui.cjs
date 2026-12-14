@@ -73,11 +73,43 @@ async function verifyRole(browser, role) {
       [unitPrefix + '/historial']: [{ id_historial: 1, codigo: 9, comando: 'DETENER', origen: 'ESP8266_ACK' }],
       [unitPrefix + '/demos']: [{ id_demo: 11, nombre: 'Registro de prueba' }],
     };
+    if (path === unitPrefix + '/historial/fisico') {
+      const previous = url.searchParams.get('antes');
+      if (previous) assert.equal(previous, 'cursor-prueba');
+      return json(200, {
+        movimientos: [{
+          id_historial: previous ? 1 : 2, codigo: previous ? 2 : 1,
+          origen: 'ESP8266_ACK', modalidad: 'manual', fecha_hora_utc: '2026-12-14T12:00:00Z',
+        }, { codigo: 8, origen: 'VIRTUAL' }],
+        siguiente: previous ? null : 'cursor-prueba',
+      });
+    }
     if (Object.hasOwn(responses, path)) return json(200, responses[path]);
     return json(404, {});
   });
 
-  await page.context().grantPermissions(['camera'], { origin: host });
+  // El navegador de pruebas puede carecer de servicio de captura. MediaPipe
+  // procesa una pista local de Canvas con el mismo contrato de MediaStream.
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 320;
+      canvas.height = 240;
+      const context = canvas.getContext('2d');
+      const stream = canvas.captureStream(15);
+      let frame = 0;
+      const [track] = stream.getVideoTracks();
+      const draw = setInterval(() => {
+        if (track.readyState === 'ended') {
+          clearInterval(draw);
+          return;
+        }
+        context.fillStyle = frame++ % 2 ? '#334' : '#335';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+      }, 66);
+      return stream;
+    };
+  });
   await page.goto(host + '/plataforma/');
   if (role === 'ADMINISTRADOR') await page.getByRole('heading', { name: 'Dashboard empresarial' }).waitFor();
   else await page.getByRole('heading', { name: 'Mis vehículos' }).waitFor();
@@ -86,15 +118,23 @@ async function verifyRole(browser, role) {
   await page.getByRole('heading', { name: 'Joystick' }).waitFor();
   assert.equal(await page.locator('#identity').textContent(), 'Cuenta de prueba · ' + role);
   assert.equal(await page.locator('#arm').isEnabled(), false);
-  assert.equal(await page.locator('#stop').isEnabled(), false);
+  assert.equal(await page.locator('#stop').isEnabled(), true);
+  assert.equal(await page.locator('#physical-stop').isEnabled(), false);
   assert.equal(await page.locator('#monitor').getAttribute('open'), null);
   await page.locator('#monitor summary').click();
   await page.locator('#history td').first().waitFor();
-  assert.ok((await page.locator('#history').textContent()).includes('Dispositivo · ESP8266'));
+  assert.ok((await page.locator('#history').textContent()).includes('ESP8266 · ACK'));
+  await page.getByRole('button', { name: 'Consultar historial físico' }).click();
+  await page.locator('#history-page').getByText('Avanzar', { exact: true }).waitFor();
+  assert.equal(await page.locator('#history-page tr').count(), 1);
+  await page.getByRole('button', { name: 'Movimientos anteriores' }).click();
+  await page.locator('#history-page').getByText('Retroceder', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Movimientos anteriores' }).isEnabled(), false);
+  assert.match(await page.locator('#history').textContent(), /Detener/);
   await capture('historial');
   await page.locator('#monitor summary').click();
   await page.getByRole('button', { name: role === 'ADMINISTRADOR' ? 'Demostraciones' : 'Mis demostraciones' }).click();
-  assert.equal(await page.getByRole('button', { name: 'Ejecutar DEMO' }).isEnabled(), false);
+  assert.equal(await page.locator('#run-demo').isEnabled(), false);
   await capture('demostraciones');
   await page.getByRole('button', { name: 'Control', exact: true }).click();
 
@@ -154,7 +194,7 @@ async function verifyRole(browser, role) {
   for (const role of ['ADMINISTRADOR', 'USUARIO']) {
     const browser = await chromium.launch({
       executablePath: process.env.CHROMIUM_PATH || undefined,
-      args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-fake-device-for-media-stream'],
+      args: ['--no-sandbox', '--enable-unsafe-swiftshader'],
     });
     try { await verifyRole(browser, role); }
     finally { await browser.close(); }

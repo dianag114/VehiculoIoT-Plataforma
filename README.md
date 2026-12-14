@@ -14,11 +14,12 @@ flowchart LR
     V -->|GET públicos| F
     O -->|REST con sesión y CSRF · WSS con sesión| F
     F --> R
-    F -. Protocolo del dispositivo pendiente de verificar .- H
+    H -->|WSS saliente · órdenes y confirmaciones| F
 ```
 
 - `frontend/index.html` es el punto de entrada. `frontend/assets/` contiene estilos, módulos ES6, fuentes, imágenes, Three.js, MediaPipe y licencias.
 - `database/documentation/` contiene la consulta de solo lectura para levantar el esquema real.
+- `firmware/DianaOperacion/` contiene el sketch NodeMCU de referencia.
 - `deploy/` contiene la vista previa, el empaquetado estático y la publicación reversible en Ubuntu.
 - `tests/` contiene integración HTTP real y pruebas de interfaz. Las pruebas aisladas interceptan tráfico y mantienen sus datos fuera de la publicación.
 - `docs/` contiene el diagnóstico, el procedimiento de despliegue, la matriz y las capturas.
@@ -41,6 +42,8 @@ npm run test:live
 La vista previa sólo reenvía lecturas públicas predefinidas a la API existente. Las sesiones autenticadas requieren publicar la misma revisión en `https://vehiculoo-iot.duckdns.org/plataforma/` y conservar las protecciones de FastAPI. La entrada pública abre el origen de AWS antes de habilitar los campos de credenciales.
 
 ## Roles y operación
+
+Consulta la [guía de operación](docs/operacion-vehiculo-iot.md) para los contratos HTTP y WSS y la [validación en banco](docs/validacion-en-banco.md) para el mapa pendiente, el firmware y el frontend local conectado a AWS.
 
 Administrador y usuario dependen de `/api/me` y acceden a las unidades que les devuelve FastAPI. Administración se muestra al administrador. La visita pública permite consultar el catálogo. Las reservas requieren una sesión de invitado emitida por el servidor. Los controles permanecen bloqueados hasta acreditar exclusión, caducidad y parada autónoma en FastAPI y ESP8266. El 3D muestra pose estimada y sólo se actualiza con confirmaciones del dispositivo identificadas en el historial.
 

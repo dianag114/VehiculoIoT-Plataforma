@@ -1,5 +1,5 @@
-import { startVision } from './vision-input.js?v=diana-accesorios-20261212';
-import { sensitivity } from './gesture-config.js';
+import { startVision } from './vision-input.js?v=mandos-20261214';
+import { sensitivity } from './gesture-config.js?v=mandos-20261214';
 
 export function mount(root, bridge) {
   const $ = id => root.getElementById(id);
@@ -43,13 +43,12 @@ export function mount(root, bridge) {
     framing.setAttribute('aria-pressed', String(open));
     root.querySelector('.viewfinder-frame').classList.toggle('visible', open);
   });
-  for (const id of ['sensitivity', 'control-mode']) {
-    $(id).addEventListener('change', () => {
-      bridge.stop();
-      calibrationRequested = true;
-      $('calibration-status').textContent = 'Calibrando la postura para el ajuste elegido…';
-    });
-  }
+  $('sensitivity').addEventListener('change', () => {
+    bridge.stop();
+    $('hold-time').textContent = sensitivity[$('sensitivity').value].confirmMs + ' ms';
+    calibrationRequested = true;
+    $('calibration-status').textContent = 'Calibrando la postura para el ajuste elegido…';
+  });
 
   start.addEventListener('click', async () => {
     if (run) return;
@@ -76,7 +75,6 @@ export function mount(root, bridge) {
         options: () => ({
           virtual: bridge.isVirtual(),
           physicalCabin: bridge.hasCabinMapping(),
-          mode: $('control-mode').value,
           sensitivity: sensitivity[$('sensitivity').value],
           recalibrate: calibrationRequested,
         }),
@@ -92,7 +90,7 @@ export function mount(root, bridge) {
         },
         onStatus(text, calibrated) {
           $('gesture-candidate').textContent = text;
-          if (calibrated) $('calibration-status').textContent = 'Postura calibrada';
+          $('calibration-status').textContent = calibrated ? 'Postura calibrada' : 'Postura sin calibrar';
         },
         onError: fail,
       });

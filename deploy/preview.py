@@ -6,7 +6,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from urllib.request import Request, urlopen
 
 FRONTEND = Path(__file__).resolve().parents[1] / "frontend"
@@ -29,6 +29,17 @@ class PreviewHandler(SimpleHTTPRequestHandler):
 
     def list_directory(self, path):
         self.send_error(404)
+
+    def send_head(self):
+        route = unquote(urlsplit(self.path).path)
+        target = Path(self.translate_path(self.path)).resolve()
+        if route not in ("/", "/index.html") and (
+            not route.startswith("/assets/") or not target.is_relative_to(FRONTEND / "assets")
+            or any(part.startswith(".") for part in route.split("/") if part)
+        ):
+            self.send_error(404)
+            return None
+        return super().send_head()
 
     def do_GET(self):
         route = urlsplit(self.path).path

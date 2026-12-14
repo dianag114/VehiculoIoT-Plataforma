@@ -1,9 +1,12 @@
 import { createHandTracker } from './hand-tracker.js';
-import { calibrateNeutral, interpret, stableNeutral, averageNeutral } from './gesture-engine.js?v=diana-sensores-20261210';
-import { gestureNames } from './gesture-config.js';
+import { calibrateNeutral, interpret, stableNeutral, averageNeutral } from './gesture-engine.js?v=mandos-20261214';
+import { gestureNames, gestureTiming } from './gesture-config.js?v=mandos-20261214';
 
-const commands = { ADELANTE: 1, 'ATRÁS': 2, ORUGAS_IZQUIERDA: 3, ORUGAS_DERECHA: 4 };
-const virtualCommands = { TORRETA_IZQUIERDA: 10, TORRETA_DERECHA: 11, EXCAVAR: 15, DESCARGAR: 16 };
+const commands = {
+  ADELANTE: 1, 'ATRÁS': 2, ORUGAS_IZQUIERDA: 3, ORUGAS_DERECHA: 4,
+  SUBIR_BRAZO: 5, BAJAR_BRAZO: 6, ABRIR_PALA: 7, CERRAR_PALA: 8,
+};
+const cabinCommands = { TORRETA_IZQUIERDA: 10, TORRETA_DERECHA: 11 };
 
 function draw(canvas, video, hands, connections) {
   const { videoWidth: width, videoHeight: height } = video;
@@ -35,8 +38,9 @@ function draw(canvas, video, hands, connections) {
 }
 
 export async function startVision(video, canvas, { signal, options, onReset, onFrame, onCommand, onStatus, onError }) {
-  let stream, tracker;
+  let stream, tracker, frameTimeout;
   function close() {
+    clearTimeout(frameTimeout);
     stream?.getTracks().forEach(track => track.stop());
     tracker?.close();
     if (video.srcObject === stream) video.srcObject = null;
@@ -56,10 +60,18 @@ export async function startVision(video, canvas, { signal, options, onReset, onF
       signal,
       onError(error) { close(); onError(error); },
       onFrame(hands, connections) {
+        clearTimeout(frameTimeout);
+        frameTimeout = setTimeout(() => {
+          if (active) onCommand(null);
+          active = candidate = undefined;
+          samples = [];
+          onStatus('La cámara dejó de enviar imágenes. Vuelve a la postura neutra.', false);
+          neutral = undefined;
+        }, gestureTiming.lossMs);
         draw(canvas, video, hands, connections);
         onFrame(hands);
         const state = options();
-        const settings = { aspectRatio: video.videoWidth / video.videoHeight, mode: state.mode, profile: state.sensitivity };
+        const settings = { aspectRatio: video.videoWidth / video.videoHeight, profile: state.sensitivity };
         if (state.recalibrate) {
           neutral = candidate = active = undefined;
           samples = [];
@@ -88,15 +100,24 @@ export async function startVision(video, canvas, { signal, options, onReset, onF
           onStatus(neutral ? 'Postura neutra reconocida.' : 'Mantén la palma quieta.', Boolean(neutral));
           return;
         }
+        if (active && (result.kind === 'lost' || result.kind === 'ambiguous')) {
+          onCommand(null);
+          active = candidate = neutral = undefined;
+          samples = [];
+          onStatus(result.reason, false);
+          return;
+        }
         const key = result.kind === 'gesture' ? result.gesture : undefined;
-        const simulationCode = state.virtual ? virtualCommands[key] : undefined;
-        const physicalCabin = state.physicalCabin && (key === 'TORRETA_IZQUIERDA' || key === 'TORRETA_DERECHA')
-          ? virtualCommands[key] : undefined;
-        const code = commands[key] ?? simulationCode ?? physicalCabin;
+        const simulationCode = state.virtual ? cabinCommands[key] : undefined;
+        const code = commands[key] ?? ((state.virtual || state.physicalCabin) ? cabinCommands[key] : undefined);
         onStatus(key ? gestureNames[key] + (simulationCode ? ' · virtual' : code ? '' : ' · sin comando autorizado') : result.reason, true);
         if (key !== candidate) {
           candidate = key;
           candidateSince = performance.now();
+          if (active && active !== key) {
+            onCommand(null);
+            active = undefined;
+          }
         }
         if (!code) {
           if (active) onCommand(null);
@@ -104,7 +125,6 @@ export async function startVision(video, canvas, { signal, options, onReset, onF
           return;
         }
         if (performance.now() - candidateSince < state.sensitivity.confirmMs || active === key) return;
-        if (active) onCommand(null);
         active = key;
         onCommand(code);
       },

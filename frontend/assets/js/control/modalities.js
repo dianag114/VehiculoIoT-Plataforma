@@ -1,18 +1,18 @@
 import { createJoystick } from './joystick.js?v=diana-final-20261210';
-import { commandKeys, labels } from './command-catalog.js';
+import { commandKeys, labels, virtualCabinLabels } from './command-catalog.js';
 
 const views = { manual: 'control', vision: 'gestos', sensor: 'giroscopio', voice: 'voz' };
 const assets = new URL('../../', import.meta.url);
-const release = '?v=diana-accesorios-20261212';
+const release = '?v=mandos-20261214';
 
 function icons(root) {
   globalThis.lucide?.createIcons({ root, attrs: { 'aria-hidden': 'true' } });
 }
 
 const loaders = {
-  vision: () => import('../gestos/camera-panel.js?v=diana-accesorios-20261212'),
-  sensor: () => import('../giroscopio/sensor-panel.js?v=diana-posturas'),
-  voice: () => import('../voz/voice-panel.js?v=diana-accesorios-20261212'),
+  vision: () => import('../gestos/camera-panel.js?v=mandos-20261214'),
+  sensor: () => import('../giroscopio/sensor-panel.js?v=validacion-20261214'),
+  voice: () => import('../voz/voice-panel.js?v=mandos-20261214'),
 };
 
 const movementButtons = {
@@ -82,16 +82,22 @@ export async function mountPractice(method, host, bridge) {
   const stick = root.getElementById('joystick');
   const stickStatus = root.getElementById('stick-state');
   const movementStatus = root.getElementById('movement-status');
+  function movementLabel(key) {
+    if (!bridge.isVirtual() && bridge.hasCabinMapping()) {
+      if (key === 'tracksLeft') return 'Girar cabina izquierda';
+      if (key === 'tracksRight') return 'Girar cabina derecha';
+    }
+    return movementButtons[key];
+  }
   const joystick = createJoystick(stick, root.getElementById('knob'), key => {
-    stickStatus.textContent = movementButtons[key] ?? 'Neutral';
+    stickStatus.textContent = movementLabel(key) ?? 'Neutral';
     if (key) {
       if (!bridge.moveJoystick(key) && bridge.canPropose(key)) bridge.dispatch(key);
     } else {
-      bridge.moveJoystick(null);
       bridge.stop();
     }
   });
-  const buttons = Object.entries(movementButtons).map(([key, text]) => {
+  const buttons = Object.keys(movementButtons).map(key => {
     const element = document.createElement('button');
     element.type = 'button';
     element.className = 'button soft';
@@ -102,6 +108,8 @@ export async function mountPractice(method, host, bridge) {
       tracksRight: 'arrow-right', raise: 'chevron-up', lower: 'chevron-down',
       openBucket: 'move-horizontal', closeBucket: 'minimize-2' };
     icon.dataset.lucide = arrows[key];
+    const text = document.createElement('span');
+    text.textContent = movementLabel(key);
     element.append(icon, text);
     let pointer;
     let keyboard;
@@ -131,7 +139,7 @@ export async function mountPractice(method, host, bridge) {
     element.addEventListener('keyup', event => { if (event.key === keyboard) release(); });
     element.addEventListener('blur', release);
     element.addEventListener('contextmenu', event => event.preventDefault());
-    return { key, element, holding: () => pointer !== undefined || keyboard !== undefined };
+    return { key, element, text, holding: () => pointer !== undefined || keyboard !== undefined };
   });
   root.getElementById('motion-buttons').replaceChildren(...buttons.map(({ element }) => element));
   const refreshAccessories = mountAccessories(root, bridge);
@@ -141,10 +149,14 @@ export async function mountPractice(method, host, bridge) {
     deactivate() { joystick.reset(false); stickStatus.textContent = 'Neutral'; },
     update(telemetry) {
       refreshAccessories();
-      for (const { key, element, holding } of buttons) {
+      for (const { key, element, text, holding } of buttons) {
         element.disabled = !holding() && !bridge.canPropose(key);
-        const selected = telemetry?.requested === labels[commandKeys.manual[key]];
-        element.classList.toggle('command-selected', selected);
+        const label = movementLabel(key);
+        if (text.textContent !== label) text.textContent = label;
+        const code = commandKeys.manual[key];
+        const requested = !bridge.isVirtual() && bridge.hasCabinMapping() && (code === 3 || code === 4)
+          ? virtualCabinLabels[code + 7] : labels[code];
+        element.classList.toggle('command-selected', telemetry?.requested === requested);
       }
       const movement = buttons.find(({ element }) => element.classList.contains('command-selected'));
       const message = movement ? telemetry.result : '';

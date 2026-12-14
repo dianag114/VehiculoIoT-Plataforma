@@ -47,15 +47,6 @@
               </div>
             </div>
             <div class="sensitivity-control">
-              <label for="control-mode">Función de la mano</label>
-              <select id="control-mode" aria-describedby="control-mode-help">
-                <option value="auto" selected="">Automática</option>
-                <option value="orugas">Orugas</option>
-                <option value="mecanismos">Torreta y pala</option>
-              </select>
-            </div>
-            <p id="control-mode-help" class="mode-help">Automática usa izquierda para orugas y derecha para mecanismos. Las otras opciones admiten cualquiera de tus manos.</p>
-            <div class="sensitivity-control">
               <label for="sensitivity">Sensibilidad</label>
               <select id="sensitivity">
                 <option value="muy-alta" selected="">Muy alta</option>
@@ -75,7 +66,7 @@
           <p class="guide-intro">Después de calibrar, mantén la postura unos <span id="hold-time">120 ms</span>. Sigue las flechas en la vista en espejo. Para repetir el gesto, vuelve a poner la palma abierta y recta.</p>
           <div class="gesture-grid">
             <article class="gesture-card">
-              <h3 class="text-pink"><i data-lucide="move"></i> Orugas · Izquierda en Automática</h3>
+              <h3 class="text-pink"><i data-lucide="move"></i> Orugas · Mano izquierda</h3>
               <ul class="motion-list">
                 <li><span class="direction">↑</span><div><strong>Avanzar</strong><span>Extiende solo el índice hacia arriba.</span></div></li>
                 <li><span class="direction">↓</span><div><strong>Retroceder</strong><span>Extiende solo el índice hacia abajo.</span></div></li>
@@ -84,13 +75,15 @@
               </ul>
             </article>
             <article class="gesture-card">
-              <h3 class="text-teal"><i data-lucide="rotate-cw"></i> Torreta y pala · Derecha en Automática</h3>
-              <p>Gestos de diagnóstico. La unidad carece de comandos independientes para giro de torreta, excavación y descarga.</p>
+              <h3 class="text-teal"><i data-lucide="rotate-cw"></i> Brazo y pala · Mano derecha</h3>
+              <p>El giro de cabina requiere una salida verificada para la unidad.</p>
               <ul class="motion-list">
                 <li><span class="direction">←</span><div><strong>Girar torreta a la izquierda</strong><span>Abre la palma e inclínala hacia la izquierda.</span></div></li>
                 <li><span class="direction">→</span><div><strong>Girar torreta a la derecha</strong><span>Abre la palma e inclínala hacia la derecha.</span></div></li>
-                <li><span class="direction" aria-hidden="true">●</span><div><strong>Excavar</strong><span>Junta las puntas del pulgar y el índice como una pinza.</span></div></li>
-                <li><span class="direction">↑</span><div><strong>Descargar</strong><span>Extiende solo el índice hacia arriba.</span></div></li>
+                <li><span class="direction">↑</span><div><strong>Subir brazo</strong><span>Extiende solo el índice hacia arriba.</span></div></li>
+                <li><span class="direction">↓</span><div><strong>Bajar brazo</strong><span>Extiende solo el índice hacia abajo.</span></div></li>
+                <li><span class="direction">V</span><div><strong>Abrir pala</strong><span>Separa el índice y el dedo medio en V.</span></div></li>
+                <li><span class="direction" aria-hidden="true">●</span><div><strong>Cerrar pala</strong><span>Junta las puntas del pulgar y el índice como una pinza.</span></div></li>
               </ul>
             </article>
           </div>

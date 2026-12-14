@@ -11,7 +11,7 @@ export const commandKeys = Object.freeze({
     forward: 1, reverse: 2, tracksLeft: 3, tracksRight: 4, raise: 5, lower: 6,
     openBucket: 7, closeBucket: 8, stop: 9,
   },
-  vision: { 1: 1, 2: 2, 3: 3, 4: 4, 9: 9 },
+  vision: { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9 },
   sensor: { forward: 1, reverse: 2, left: 3, right: 4, up: 5, down: 6, stop: 9 },
   voice: {
     avanzar: 1, retroceder: 2, 'girar izquierda': 3, 'girar derecha': 4,

@@ -47,6 +47,16 @@ constexpr size_t MAX_MESSAGE_SIZE = 768;
 constexpr size_t RECENT_ORDER_COUNT = 8;
 constexpr int STOP_CODE = 9;
 
+// Q2/Q3 requieren validación en banco antes de la operación normal.
+#ifndef IOT_VERIFIED_TURN_OUTPUTS
+#define IOT_VERIFIED_TURN_OUTPUTS 0
+#endif
+constexpr bool verifiedTurnOutputs = IOT_VERIFIED_TURN_OUTPUTS == 1;
+
+bool acceptsOperatingOutput(int code) {
+  return verifiedTurnOutputs || (code != 3 && code != 4);
+}
+
 enum class Phase {
   Offline,
   AwaitHello,
@@ -461,7 +471,7 @@ bool receiveContinuousMotion(JsonObjectConst reply, uint32_t receivedAt, bool pu
     if (elapsed >= budget) return false;
     transit = duration - min(duration, budget - elapsed);
   }
-  if (command < 1 || command > 8 || duration > MAX_RENEWAL_MS ||
+  if (command < 1 || command > 8 || !acceptsOperatingOutput(command) || duration > MAX_RENEWAL_MS ||
       transit >= duration || transit >= authorization.as<uint32_t>()) return false;
   // El tiempo consumido por la red no prolonga el permiso de movimiento.
   duration -= transit;
@@ -840,7 +850,7 @@ void handleOrder() {
   if (order.code < 1 || order.code > 8 || order.duration == 0 ||
       order.duration > MAX_PULSE_MS ||
       (order.operationMode
-        ? !hasValidOperationAuthorization()
+        ? (!hasValidOperationAuthorization() || !acceptsOperatingOutput(order.code))
         : (!armed || deadlineReached(millis(), armDeadline)))) {
     sendCompletion(true);
     return;

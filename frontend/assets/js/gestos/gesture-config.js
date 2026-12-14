@@ -27,6 +27,8 @@ export const gestureSettings = Object.freeze({
   extendedReach: 0.86,
   flexedReach: 0.83,
   indexVerticalRatio: 0.7,
+  vAngle: 9,
+  vSeparation: 0.44,
   pinchIndexProjection: 0.05,
   pinchIndexReach: 0.55,
   pinchEnterRatio: 0.32,
@@ -47,8 +49,10 @@ export const gestureNames = Object.freeze({
   ORUGAS_DERECHA: 'Girar orugas a la derecha',
   TORRETA_IZQUIERDA: 'Girar torreta a la izquierda',
   TORRETA_DERECHA: 'Girar torreta a la derecha',
-  EXCAVAR: 'Excavar con la pala',
-  DESCARGAR: 'Descargar la pala',
+  SUBIR_BRAZO: 'Subir brazo',
+  BAJAR_BRAZO: 'Bajar brazo',
+  ABRIR_PALA: 'Abrir pala',
+  CERRAR_PALA: 'Cerrar pala',
 });
 
 export const gestureTiming = Object.freeze({
