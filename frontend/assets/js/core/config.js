@@ -1,7 +1,7 @@
 // Candidato Vercel: un solo origen, sin autorización de operación hasta integrar el backend.
 export const API_BASE = location.origin;
 export const WS_BASE = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host;
-const status = await fetch('/api/migration-status', {cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(5000)})
+const status = await fetch('/api/migration-status', {cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(5000)})
   .then(r=>r.ok?r.json():null).catch(()=>null);
 export const backendIntegrated = status?.privateAccess === true && status?.origin === location.origin;
 export const operationOrigin = backendIntegrated && location.protocol === 'https:' && location.hostname.endsWith('.vercel.app');

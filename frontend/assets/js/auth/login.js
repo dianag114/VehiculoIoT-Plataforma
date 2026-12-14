@@ -31,10 +31,10 @@ export function mountLogin({ loggedIn, showCatalog }) {
     }
     form.addEventListener('submit', event => {
       event.preventDefault();
-      showError('Migración a Vercel: acceso y control físico pendientes de validar.');
+      showError('Acceso privado no habilitado o no verificable desde este dominio. Actualiza la página.');
     });
     submit.disabled = true;
-    showError('Migración a Vercel: acceso y control físico pendientes de validar.');
+    showError('Acceso privado no habilitado o no verificable desde este dominio. Actualiza la página.');
     guest.addEventListener('click', showCatalog);
     return;
   }
