@@ -4,7 +4,7 @@ import { readableCommand, readableDate } from './monitoreo/format.js';
 import { api } from './core/api-client.js?v=diana-historial-20261210';
 import { operationOrigin } from './core/config.js?v=diana-historial-20261210';
 import { hasVerifiedSafetyContract } from './core/physical-release.js?v=diana-stop-20261209';
-import { monitorChannel, controlChannel } from './core/ws-client.js?v=diana-continuo';
+import { monitorChannel, controlChannel } from './core/ws-client.js?v=diana-inicio-continuo';
 import { mountBank } from './core/bank.js?v=diana-final-20261210';
 import { commandKeys, labels, virtualVoiceCodes, virtualCabinLabels } from './control/command-catalog.js?v=diana-sensores-20261210';
 import { mountPractice } from './control/modalities.js?v=diana-posturas';

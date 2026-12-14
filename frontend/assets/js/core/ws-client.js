@@ -35,7 +35,7 @@ export function controlChannel(id, onStatus = ()=>{}) {
     bankPulse:(code,stop,csrf)=>request({tipo:'banco_pulso',codigo:code,
       parada_id:stop,armado_local:true,csrf}),
     startContinuous:(id, command, operationId, csrf, modality)=>request({
-      tipo:'movimiento_inicio',id,id_comando:command,operation_id:operationId,csrf,modalidad
+      tipo:'movimiento_inicio',id,id_comando:command,operation_id:operationId,csrf,modalidad:modality
     }),
     renewContinuous:(id, operationId, csrf)=>request({
       tipo:'movimiento_renovar',id,operation_id:operationId,csrf
