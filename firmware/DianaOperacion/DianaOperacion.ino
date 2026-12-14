@@ -538,6 +538,14 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
   const JsonObjectConst reply = document.as<JsonObjectConst>();
   const JsonString kind = reply["tipo"].as<JsonString>();
 
+  if (motionEvents && kind == "latido_evento" && validNonce(reply["id"].as<JsonString>())) {
+    JsonDocument ack;
+    ack["tipo"] = "latido_evento_ack";
+    ack["id"] = reply["id"].as<JsonString>();
+    if (!sendMessage(ack, phase, false)) failLink("ERROR_ACK_EVENTOS");
+    else Serial.println(F("Canal de eventos WSS verificado."));
+    return;
+  }
   if (motionEvents && kind == "parada_evento") {
     const ContinuousMotion stopped = continuous;
     if (phase == Phase::Pulsing || (phase == Phase::OrderReady && order.code != STOP_CODE)) {

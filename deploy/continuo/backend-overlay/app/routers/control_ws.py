@@ -106,6 +106,9 @@ class DeviceLink:
     continuous_codes: tuple = ()
     continuous: ContinuousMovement | None = None
     event_capable: bool = False
+    event_verified: bool = False
+    event_probe: str | None = None
+    event_probe_at: float = 0.0
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     event_loop: asyncio.AbstractEventLoop | None = None
     event_ready: asyncio.Event = field(default_factory=asyncio.Event)
@@ -235,7 +238,7 @@ def configured_continuous_codes():
 
 
 def continuous_codes(link):
-    if not link:
+    if not link or (link.event_capable and not link.event_verified):
         return ()
     return tuple(code for code in configured_continuous_codes() if code in link.continuous_codes)
 
@@ -372,6 +375,12 @@ def next_motion_event(vehicle_id, link):
                 link.continuous.ending = True
                 link.continuous.end_sent = True
             return {"tipo": "parada_evento"}
+        if not link.event_verified:
+            if link.event_probe is None:
+                link.event_probe = secrets.token_hex(16)
+                link.event_probe_at = monotonic()
+                return {"tipo": "latido_evento", "id": link.event_probe}
+            return None
         move = link.continuous
         if not move:
             return None
@@ -1146,6 +1155,13 @@ async def device(websocket: WebSocket, vehicle_id: int):
                     acknowledgments.put_nowait(record)
                 link.event_ready.set()
                 continue
+            if message.get("tipo") == "latido_evento_ack":
+                if (link.event_capable and not link.event_verified and link.event_probe is not None
+                        and message.get("id") == link.event_probe):
+                    link.event_verified = True
+                    logger.info("Eventos WSS confirmados vehiculo=%d ida_vuelta_ms=%.0f",
+                                vehicle_id, (started - link.event_probe_at) * 1000)
+                continue
             result = await run_in_threadpool(handle_device, vehicle_id, token, link, message)
             processed = monotonic()
             link.last_seen = started
@@ -1182,6 +1198,8 @@ async def device(websocket: WebSocket, vehicle_id: int):
                 if link.stop_requested and (event := next_motion_event(vehicle_id, link)):
                     await websocket.send_json(event)
                 await websocket.send_json(result)
+            if link.event_capable and not link.event_verified and link.event_probe is None:
+                link.event_ready.set()
             sent = monotonic()
             if message.get("tipo") == "siguiente" and sent - started >= SLOW_POLL_SECONDS:
                 logger.warning(
