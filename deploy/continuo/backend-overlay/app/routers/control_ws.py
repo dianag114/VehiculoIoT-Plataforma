@@ -60,6 +60,7 @@ SLOW_POLL_SECONDS = 1.0
 OPERATION_LEASE_SECONDS = 5.0
 control_links = {}
 logger = logging.getLogger(__name__)
+timing_log = logging.getLogger("uvicorn.error")
 
 
 @dataclass
@@ -86,6 +87,7 @@ class ContinuousMovement:
     pending_event: bool = True
     end_sent: bool = False
     finished_ack: bool = False
+    sent_at: float = 0.0
 
 
 @dataclass
@@ -271,7 +273,10 @@ def register_continuous_intent(db, vehicle_id, person, panel, message):
                     or movement.ending or monotonic() >= movement.until
                     or movement.code not in continuous_codes(link)):
                 raise HTTPException(409, "Movimiento continuo caducado")
-            movement.until = monotonic() + INTENT_SECONDS
+            renewed = monotonic()
+            timing_log.info("Traccion renovacion id=%s intervalo_ms=%.0f",
+                            movement.id, (renewed - (movement.until - INTENT_SECONDS)) * 1000)
+            movement.until = renewed + INTENT_SECONDS
             movement.pending_event = True
             return {"tipo": "movimiento_renovado", "id": movement.id}
 
@@ -412,6 +417,9 @@ def next_motion_event(vehicle_id, link):
             return None
         move.pending_event = False
         move.sequence += 1
+        move.sent_at = timestamp
+        timing_log.info("Traccion envio id=%s codigo=%d secuencia=%d vigencia_ms=%d referencia_ms=%d",
+                        move.id, move.code, move.sequence, duration, anchor_age)
         return {"tipo": "movimiento_evento", "id": move.id, "nonce": move.nonce,
                 "codigo": move.code, "secuencia": move.sequence, "vigencia_ms": duration,
                 "referencia": link.anchor_id, "plazo_ms": anchor_age + duration,
@@ -436,6 +444,8 @@ def acknowledge_motion_event(vehicle_id, link, message):
             move.finished_ack = True
             move.ending = True
             move.end_sent = True
+            timing_log.info("Traccion fin id=%s secuencia=%d motivo=%s", move.id, sequence,
+                            "Timer1" if cutoff else "reposo_solicitado")
             if cutoff:
                 revoke_device_operation(vehicle_id, link)
                 return move, finishing, cutoff
@@ -443,6 +453,8 @@ def acknowledge_motion_event(vehicle_id, link, message):
             if move.acknowledged == move.sequence:
                 return None
             move.acknowledged = move.sequence
+            timing_log.info("Traccion ack id=%s secuencia=%d demora_ms=%.0f",
+                            move.id, sequence, (monotonic() - move.sent_at) * 1000)
             if move.sequence != 1:
                 return None
         return move, finishing
@@ -1150,6 +1162,7 @@ async def control(websocket: WebSocket, vehicle_id: int):
                 await websocket.close(code=1000)
                 return
             request_id = message.get("request_id")
+            request_started = monotonic()
             try:
                 result = await run_in_threadpool(handle_panel, vehicle_id, cookie, message, panel)
             except HTTPException as error:
@@ -1159,6 +1172,9 @@ async def control(websocket: WebSocket, vehicle_id: int):
                                 vehicle_id, error.status_code, error.detail)
             if result.get("tipo") == "movimiento_iniciado":
                 logger.info("Inicio continuo aceptado vehiculo=%d id=%s", vehicle_id, result["id"])
+            if message["tipo"] in {"movimiento_inicio", "movimiento_renovar", "movimiento_fin"}:
+                timing_log.info("Traccion panel operacion=%s resultado=%s procesamiento_ms=%.0f",
+                                message["tipo"], result["tipo"], (monotonic() - request_started) * 1000)
             link = devices.get(vehicle_id)
             if link and message.get("tipo") in {"movimiento_inicio", "movimiento_renovar", "movimiento_fin",
                                                 "detener", "operacion_revocar"}:

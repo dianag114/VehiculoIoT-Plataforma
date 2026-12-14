@@ -742,7 +742,7 @@ function canUseContinuous(code) {
 function settleContinuousInput(input, safeToContinue) {
   if (input !== continuousInput) return;
   clearTimeout(input.finishTimeout);
-  clearTimeout(input.renewal);
+  clearInterval(input.renewal);
   clearTimeout(input.duration);
   continuousInput = undefined;
   const queued = queuedJoystickCode;
@@ -757,7 +757,7 @@ function endContinuousInput() {
   const input = continuousInput;
   if (!input || input.ending) return;
   input.ending = true;
-  clearTimeout(input.renewal);
+  clearInterval(input.renewal);
   clearTimeout(input.duration);
   void input.socket.endContinuous(input.id, input.csrf).then(result => {
     if (result.id === input.id && result.sin_inicio === true) settleContinuousInput(input, true);
@@ -780,22 +780,29 @@ function startContinuousInput(code, modality, duration) {
   const input = continuousInput = { id: crypto.randomUUID(), socket: channel, csrf: user.csrf, ending: false };
   update({ requested: physicalLabel(code), result: 'Esperando confirmación del ESP8266' });
 
-  const renew = async () => {
+  const renew = () => {
     if (input !== continuousInput || input.ending) return;
     if (!armed || !ready() || operationSession.orderId() !== authorization) {
       endContinuousInput();
       return;
     }
-    try {
-      await input.socket.renewContinuous(input.id, authorization, input.csrf);
-      if (!input.ending) input.renewal = setTimeout(renew, 250);
-    } catch {
-      if (!input.ending) void emergencyStop();
-    }
+    // Preserve the send cadence even when a previous response is delayed.
+    if ((input.pendingRenewals ?? 0) >= 2) return;
+    input.pendingRenewals = (input.pendingRenewals ?? 0) + 1;
+    void input.socket.renewContinuous(input.id, authorization, input.csrf).catch(() => {
+      if (input === continuousInput && !input.ending) void emergencyStop();
+    }).finally(() => { input.pendingRenewals -= 1; });
   };
+  const startedAt = performance.now();
   void input.socket.startContinuous(input.id, commands.get(code), authorization, input.csrf, modality)
     .then(() => {
-      if (!input.ending && input === continuousInput) input.renewal = setTimeout(renew, 250);
+      if (!input.ending && input === continuousInput) {
+        input.renewal = setTimeout(() => {
+          if (input.ending || input !== continuousInput) return;
+          input.renewal = setInterval(renew, 250);
+          renew();
+        }, Math.max(0, 250 - (performance.now() - startedAt)));
+      }
     })
     .catch(error => {
       if (input !== continuousInput) return;
