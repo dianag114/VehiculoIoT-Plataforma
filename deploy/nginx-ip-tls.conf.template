@@ -1,0 +1,24 @@
+# Solo para el candidato de diagnóstico; revisar antes de habilitar.
+# Una conexión a una IP puede no enviar SNI: este debe ser el default de IPv4:443.
+# No puede existir otro default_server en el mismo listener. No quitar el sitio
+# anterior ni modificar los listeners existentes sin revisión.
+server {
+    listen 443 ssl default_server;
+    server_name __PUBLIC_IP__;
+    ssl_certificate /etc/letsencrypt/live/vehiculoiot-ip-__PUBLIC_IP__/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/vehiculoiot-ip-__PUBLIC_IP__/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    # Confirmar primero el puerto real del servicio FastAPI.
+    location = /health {
+        proxy_pass http://127.0.0.1:8012;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+    location = /api/catalogo {
+        proxy_pass http://127.0.0.1:8012;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+    # No abrir rutas privadas ni de movimiento hasta probar origen, cookies y WSS.
+    location / { return 404; }
+}

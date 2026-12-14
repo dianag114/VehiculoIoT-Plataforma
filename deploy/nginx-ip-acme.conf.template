@@ -1,0 +1,12 @@
+# Renderizar __PUBLIC_IP__ con la IPv4 pública propia y revisar los listeners activos.
+# No sustituye el sitio de DuckDNS. HTTP solo para ACME.
+server {
+    listen 80;
+    server_name __PUBLIC_IP__;
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/vehiculoiot-acme;
+        default_type text/plain;
+        try_files $uri =404;
+    }
+    location / { return 404; }
+}
