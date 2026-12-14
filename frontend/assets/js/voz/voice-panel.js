@@ -13,6 +13,7 @@ export function mount(root, bridge) {
   const confirm = $('confirm');
   const audio = new AudioManager();
   let proposal;
+  let holding = false;
   let expires;
   let permission;
   let permissionGeneration = 0;
@@ -20,11 +21,12 @@ export function mount(root, bridge) {
   function clearProposal() {
     proposal = undefined;
     clearTimeout(expires);
-    confirm.disabled = true;
+    confirm.disabled = !holding;
   }
 
   function update() {
-    confirm.disabled = !proposal || !bridge.canPropose(proposal.key);
+    confirm.disabled = !holding && (!proposal || !bridge.canPropose(proposal.key));
+    confirm.textContent = holding || (proposal && bridge.canHold(proposal.key)) ? 'Mantén pulsado para mover' : 'Confirmar';
   }
 
   function showError(text) {
@@ -188,6 +190,30 @@ export function mount(root, bridge) {
     });
     $('phrases').append(button);
   }
+  function releaseHeldVoice() {
+    if (!holding) return;
+    holding = false;
+    bridge.stop();
+    update();
+  }
+
+  function startHeldVoice(event) {
+    if (!proposal || !bridge.canHold(proposal.key) || holding) return;
+    event.preventDefault();
+    if (!bridge.hold(proposal.key)) return;
+    holding = true;
+    if (event.type === 'pointerdown') confirm.setPointerCapture(event.pointerId);
+    clearProposal();
+    update();
+  }
+
+  confirm.addEventListener('pointerdown', event => { if (event.button === 0) startHeldVoice(event); });
+  confirm.addEventListener('keydown', event => {
+    if (!event.repeat && [' ', 'Enter'].includes(event.key)) startHeldVoice(event);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur', 'keyup']) {
+    confirm.addEventListener(type, releaseHeldVoice);
+  }
   confirm.addEventListener('click', () => {
     if (!proposal || !bridge.canPropose(proposal.key)) return;
     const accepted = bridge.dispatch(proposal.key);
@@ -195,5 +221,5 @@ export function mount(root, bridge) {
     clearProposal();
   });
   $('voice-error').hidden = true;
-  return { update, invalidate: clearProposal, deactivate: () => deactivate() };
+  return { update, invalidate: () => { releaseHeldVoice(); clearProposal(); }, deactivate: () => deactivate() };
 }

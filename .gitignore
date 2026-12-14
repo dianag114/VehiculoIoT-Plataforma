@@ -12,3 +12,5 @@ test-results/
 
 # Credenciales locales del vehículo
 /firmware/DianaOperacion/config_local.h
+
+/firmware/DianaOperacion/config_operacion.h

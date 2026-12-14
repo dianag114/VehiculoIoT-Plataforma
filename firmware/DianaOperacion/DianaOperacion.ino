@@ -13,6 +13,10 @@
 #include "config_local.example.h"
 #endif
 
+#if __has_include("config_operacion.h")
+#include "config_operacion.h"
+#endif
+
 constexpr char WS_HOST[] = "vehiculoo-iot.duckdns.org";
 constexpr uint16_t WS_PORT = 443;
 constexpr uint32_t VEHICLE_ID = 1;
@@ -112,6 +116,12 @@ struct Order {
 constexpr uint32_t continuousMotorLimits[] = { IOT_CONTINUOUS_MOTOR_LIMITS_MS };
 static_assert(sizeof(continuousMotorLimits) / sizeof(continuousMotorLimits[0]) == 8,
               "Configura un límite independiente para cada salida.");
+static_assert(
+    continuousMotorLimits[0] <= INT32_MAX && continuousMotorLimits[1] <= INT32_MAX &&
+    continuousMotorLimits[2] <= INT32_MAX && continuousMotorLimits[3] <= INT32_MAX &&
+    continuousMotorLimits[4] <= INT32_MAX && continuousMotorLimits[5] <= INT32_MAX &&
+    continuousMotorLimits[6] <= INT32_MAX && continuousMotorLimits[7] <= INT32_MAX,
+    "Los límites de motor deben caber en el intervalo seguro de millis().");
 constexpr uint32_t MAX_RENEWAL_MS = 1000;
 
 struct ContinuousMotion {

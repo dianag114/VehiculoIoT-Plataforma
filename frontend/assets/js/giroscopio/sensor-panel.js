@@ -18,6 +18,7 @@ export function mount(host, bridge) {
     $('reading-' + field).textContent = Number.isFinite(value) ? value.toFixed(1) + unit : '—';
   }
   let held = false;
+  let resetIntent = () => {};
   let pausedVirtual = false;
   let recalibrate = false;
   let calibrationStarted = 0;
@@ -28,10 +29,12 @@ export function mount(host, bridge) {
       requested.textContent = 'DETENER';
     }
     held = false;
+    resetIntent();
     enable.dataset.held = 'false';
   }
   enable.addEventListener('pointerdown', event => {
     if (bridge.isVirtual() || event.button !== 0) return;
+    if (!held) resetIntent();
     held = true;
     enable.dataset.held = 'true';
     enable.setPointerCapture(event.pointerId);
@@ -42,6 +45,7 @@ export function mount(host, bridge) {
   enable.addEventListener('keydown', event => {
     if (bridge.isVirtual() || (event.key !== ' ' && event.key !== 'Enter')) return;
     event.preventDefault();
+    if (!held) resetIntent();
     held = true;
     enable.dataset.held = 'true';
   });
@@ -113,6 +117,7 @@ export function mount(host, bridge) {
     let candidate = 'stop';
     let active = 'stop';
     let candidateSince = 0;
+    resetIntent = () => { active = candidate = 'stop'; };
     let lastReading = performance.now();
     let lastMotion = lastReading;
     let permissions;
@@ -139,10 +144,11 @@ export function mount(host, bridge) {
       const label = labels[commandKeys.sensor[key]] || (bridge.isVirtual() || bridge.hasCabinMapping() ? cabin[key] : undefined);
       gesture.textContent = label ?? 'Giro de cabina sin comando en la unidad';
       const enabled = bridge.isVirtual() ? !pausedVirtual : held;
-      if (label && enabled && bridge.canPropose(key) && bridge.dispatch(key)) requested.textContent = label;
+      if (label && enabled && (bridge.hold(key) || (bridge.canPropose(key) && bridge.dispatch(key)))) requested.textContent = label;
     }
 
     function propose(key, time) {
+      if (!bridge.isVirtual() && !held) return;
       if (key !== candidate) {
         candidate = key;
         candidateSince = time;

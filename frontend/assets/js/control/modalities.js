@@ -10,9 +10,9 @@ function icons(root) {
 }
 
 const loaders = {
-  vision: () => import('../gestos/camera-panel.js?v=mapa-v2'),
-  sensor: () => import('../giroscopio/sensor-panel.js?v=mapa-v2'),
-  voice: () => import('../voz/voice-panel.js?v=mapa-v2'),
+  vision: () => import('../gestos/camera-panel.js?v=continuo-operativo'),
+  sensor: () => import('../giroscopio/sensor-panel.js?v=continuo-operativo'),
+  voice: () => import('../voz/voice-panel.js?v=continuo-operativo'),
 };
 
 const movementButtons = {
@@ -81,7 +81,7 @@ export async function mountPractice(method, host, bridge) {
   const joystick = createJoystick(stick, root.getElementById('knob'), key => {
     stickStatus.textContent = movementButtons[key] ?? 'Neutral';
     if (key) {
-      if (!bridge.moveJoystick(key) && bridge.canPropose(key)) bridge.dispatch(key);
+      if (!bridge.hold(key) && bridge.canPropose(key)) bridge.dispatch(key);
     } else {
       bridge.stop();
     }

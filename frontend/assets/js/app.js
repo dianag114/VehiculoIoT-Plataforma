@@ -3,11 +3,11 @@ import { createOperationSession } from './core/operation-session.js?v=diana-flas
 import { readableCommand, readableDate } from './monitoreo/format.js';
 import { api } from './core/api-client.js?v=mandos-20261214';
 import { operationOrigin } from './core/config.js?v=diana-historial-20261210';
-import { hasBankContract, hasVerifiedSafetyContract } from './core/physical-release.js?v=banco-v2';
-import { monitorChannel, controlChannel } from './core/ws-client.js?v=banco-v2';
-import { mountBank } from './core/bank.js?v=banco-v2';
+import { hasBankContract, hasVerifiedSafetyContract } from './core/physical-release.js?v=continuo-operativo';
+import { monitorChannel, controlChannel } from './core/ws-client.js?v=continuo-operativo';
+import { mountBank } from './core/bank.js?v=continuo-operativo';
 import { accessoryCodes, commandKeys, isAccessoryCode, isPhysicalCode, isPhysicalMovement, labels, PHYSICAL_MAP } from './control/command-catalog.js?v=mapa-v2';
-import { mountPractice } from './control/modalities.js?v=mapa-v2';
+import { mountPractice } from './control/modalities.js?v=continuo-operativo';
 import { mountResources } from './administracion/resources.js?v=diana-continuo';
 import { mountLogin } from './auth/login.js';
 import { mountNavigation } from './core/router.js?v=diana-controles-20261210';
@@ -90,7 +90,7 @@ const virtualLabels = { ...labels, 15: 'EXCAVAR CON LA PALA · DEMO', 16: 'DESCA
 const physicalAccessories = { luz: null, sonido: null };
 const accessoryReports = { 12: ['luz', true], 13: ['luz', false], 14: ['sonido', true], 15: ['sonido', false] };
 const physicalPulseMs = 200;
-let continuousInput, continuousFrame, continuousFrameTimer, queuedJoystickCode;
+let continuousInput, continuousFrame, continuousFrameTimer, queuedHold;
 // Sondeo del ESP8266 (500 ms), recepción (1200 ms), pulso (200 ms) y consulta del ACK.
 const physicalAckTimeoutMs = 2200; // La orden aún caduca a los 3000 ms en el servidor.
 const movementIntervalMs = 350;
@@ -237,7 +237,7 @@ function refreshControls() {
 }
 
 function disarm() {
-  queuedJoystickCode = undefined;
+  queuedHold = undefined;
   endContinuousInput();
   armAttempt += 1;
   interruptDemo();
@@ -811,7 +811,7 @@ function emergencyStop(reason) {
   return result;
 }
 
-function dispatch(origin, key) {
+function dispatch(origin, key, { held = false } = {}) {
   if (origin !== method || transition || switchingMethod || lockedSession || document.hidden ||
       navigation.current !== 'control') return false;
   if (virtualMode && Object.hasOwn(accessoryLabels, key)) return playVirtualAccessory(origin, key);
@@ -841,7 +841,7 @@ function dispatch(origin, key) {
       update({ requested: physicalLabel(code), result: 'El ESP8266 aún no anunció control continuo' });
       return false;
     }
-    return startContinuousInput(code, origin, origin === 'voice' ? 500 : undefined);
+    return startContinuousInput(code, origin, origin === 'voice' && !held ? 500 : undefined);
   }
   return Boolean(dispatchMovement(code, origin));
 }
@@ -852,7 +852,7 @@ function commandFor(origin, key) {
 
 function requiresContinuous(code) {
   return Number(selected?.id_vehiculo) === 1 && releaseConfiguration?.continuo_configurado === true &&
-    (code === 1 || code === 2 || releaseConfiguration.movimientos_continuos_configurados?.includes(code));
+    releaseConfiguration.movimientos_continuos_configurados?.includes(code);
 }
 
 function canUseContinuous(code) {
@@ -870,10 +870,10 @@ function settleContinuousInput(input, safeToContinue) {
   clearInterval(input.renewal);
   clearTimeout(input.duration);
   continuousInput = undefined;
-  const queued = queuedJoystickCode;
-  queuedJoystickCode = undefined;
-  if (safeToContinue && queued && method === 'manual' && navigation.current === 'control' && canUseContinuous(queued)) {
-    startContinuousInput(queued, 'manual');
+  const queued = queuedHold;
+  queuedHold = undefined;
+  if (safeToContinue && queued && method === queued.origin && navigation.current === 'control' && canUseContinuous(queued.code)) {
+    startContinuousInput(queued.code, queued.origin);
   }
   refreshControls();
 }
@@ -902,7 +902,7 @@ function startContinuousInput(code, modality, duration) {
   const authorization = operationSession.orderId();
   if (continuousInput || activeOrder || stopOrder || physicalNeedsStop ||
       !armed || !ready() || !authorization || !commands.has(code) || !physicalCodeAllowed(code)) return false;
-  const input = continuousInput = { id: crypto.randomUUID(), socket: channel, csrf: user.csrf, ending: false };
+  const input = continuousInput = { code, id: crypto.randomUUID(), socket: channel, csrf: user.csrf, ending: false };
   update({ requested: physicalLabel(code), result: 'Esperando confirmación del ESP8266' });
 
   const renew = () => {
@@ -914,13 +914,16 @@ function startContinuousInput(code, modality, duration) {
     // Preserve the send cadence even when a previous response is delayed.
     if ((input.pendingRenewals ?? 0) >= 2) return;
     input.pendingRenewals = (input.pendingRenewals ?? 0) + 1;
-    void input.socket.renewContinuous(input.id, authorization, input.csrf).catch(() => {
+    void input.socket.renewContinuous(input.id, authorization, input.csrf).then(result => {
+      if (result.tipo !== 'movimiento_renovado' || result.id !== input.id) throw new Error('Renovación física inválida');
+    }).catch(() => {
       if (input === continuousInput && !input.ending) void emergencyStop();
     }).finally(() => { input.pendingRenewals -= 1; });
   };
   const startedAt = performance.now();
   void input.socket.startContinuous(input.id, commands.get(code), authorization, input.csrf, modality)
-    .then(() => {
+    .then(result => {
+      if (result.tipo !== 'movimiento_iniciado' || result.id !== input.id) throw new Error('Inicio físico inválido');
       if (!input.ending && input === continuousInput) {
         input.renewal = setTimeout(() => {
           if (input.ending || input !== continuousInput) return;
@@ -934,6 +937,8 @@ function startContinuousInput(code, modality, duration) {
       clearTimeout(input.duration);
       clearTimeout(input.finishTimeout);
       continuousInput = undefined;
+      // La solicitud pudo llegar aunque su respuesta se haya perdido.
+      void emergencyStop(error.message);
       update({ result: error.message });
       refreshControls();
     });
@@ -995,20 +1000,19 @@ function dispatchMovement(code, modality) {
 function createBridge(name) {
   return {
     dispatch: key => dispatch(name, key),
-    moveJoystick(key) {
-      if (!key) {
-        queuedJoystickCode = undefined;
-        if (name === method && continuousInput) endContinuousInput();
-        return false;
-      }
+    canHold: key => !virtualMode && canUseContinuous(commandFor(name, key)),
+    hold(key) {
+      if (virtualMode || name !== method || switchingMethod || transition || lockedSession ||
+          document.hidden || navigation.current !== 'control') return false;
       const code = commandFor(name, key);
-      if (virtualMode || name !== method || !canUseContinuous(code)) return false;
       if (continuousInput) {
-        queuedJoystickCode = code;
+        if (code === continuousInput.code && !continuousInput.ending) return true;
+        queuedHold = armed && ready() && !stopOrder && !demoRun && commands.has(code) &&
+          physicalCodeAllowed(code) && canUseContinuous(code) ? { code, origin: name } : undefined;
         endContinuousInput();
-        return true;
+        return Boolean(queuedHold);
       }
-      return dispatch(name, key);
+      return canUseContinuous(code) && dispatch(name, key, { held: true });
     },
     isVirtual: () => virtualMode,
     hasCabinMapping,
@@ -1049,7 +1053,7 @@ function createBridge(name) {
         return;
       }
 
-      queuedJoystickCode = undefined;
+      queuedHold = undefined;
       if (continuousInput) {
         endContinuousInput();
       } else if (physicalNeedsStop) {

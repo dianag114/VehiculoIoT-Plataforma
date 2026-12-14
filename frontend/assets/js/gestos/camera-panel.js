@@ -86,7 +86,9 @@ export function mount(root, bridge) {
         },
         onCommand: key => {
           if (!key) bridge.stop();
-          else if (bridge.canPropose(key)) bridge.dispatch(key);
+          else if (key === 9 || !bridge.hold(key)) {
+            if (bridge.canPropose(key)) bridge.dispatch(key);
+          }
         },
         onStatus(text, calibrated) {
           $('gesture-candidate').textContent = text;

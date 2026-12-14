@@ -277,7 +277,7 @@ def view(row, state=None):
 def configured_continuous_codes():
     if os.getenv("IOT_WSS_CONTINUOUS_ENABLED") != "1" or not physical_release_validated():
         return ()
-    configured = {code.strip() for code in os.getenv("IOT_WSS_CONTINUOUS_CODES", "1,2").split(",")}
+    configured = {code.strip() for code in os.getenv("IOT_WSS_CONTINUOUS_CODES", "").split(",")}
     if not configured <= {str(code) for code in CONTINUOUS_CODES}:
         return ()
     return tuple(code for code in physical_codes_for(BANK_VEHICLE) if code in CONTINUOUS_CODES and str(code) in configured)
@@ -593,7 +593,7 @@ def handle_panel(vehicle_id, cookie, message, panel=None):
     with Session() as db:
         person, session = resolve(db, cookie)
         op = message.get("tipo") if message is not None else None
-        if op in ("movimiento_renovar", "operacion_renovar", "estado_control"):
+        if op in ("movimiento_renovar", "movimiento_fin", "operacion_renovar", "estado_control"):
             unit = db.get(Unit, vehicle_id)
             if unit is None:
                 raise HTTPException(403, "Unidad no autorizada")

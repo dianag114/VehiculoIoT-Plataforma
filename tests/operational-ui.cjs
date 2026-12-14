@@ -7,8 +7,6 @@ const { chromium } = require('playwright');
 // prueba solo existen durante la ejecución y jamás se envían a AWS.
 const frontend = resolve(__dirname, '../frontend');
 const host = 'https://vehiculoo-iot.duckdns.org';
-const fixtureId = 701;
-const unitPrefix = '/api/vehiculos/' + fixtureId;
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
   '.woff2': 'font/woff2', '.png': 'image/png', '.webp': 'image/webp',
   '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.task': 'application/octet-stream' };
@@ -23,6 +21,10 @@ async function verifyRole(browser, role, bankFixture = false) {
   const writes = [];
   const websocketRequests = [];
   const commandsSent = [];
+  const continuous = bankFixture === 'continuo';
+  const fixtureId = continuous ? 1 : 701;
+  const unitPrefix = '/api/vehiculos/' + fixtureId;
+  const motionRequests = [];
   let active = true;
   let authReads = 0;
   if (process.env.TRACE_CAMERA) {
@@ -39,18 +41,28 @@ async function verifyRole(browser, role, bankFixture = false) {
       return;
     }
     socket.onMessage(raw => {
-      const { tipo, request_id, codigo, parada_id } = JSON.parse(raw);
+      const { tipo, request_id, codigo, parada_id, id } = JSON.parse(raw);
+      motionRequests.push({ tipo, id });
       commandsSent.push(tipo);
       const replies = {
         estado_control: { tipo, id_vehiculo: fixtureId, autenticado: true, conectado: true,
-          mapa_compatible: true, banco_configurado: true, banco_disponible: true, liberacion_normal: false,
-          operacion_autorizada: false, movimientos_fisicos: [], accesorios_dispositivo: [] },
+          mapa_compatible: true, banco_configurado: !continuous, banco_disponible: !continuous, liberacion_normal: continuous,
+          operacion_autorizada: false, movimientos_fisicos: continuous ? [1] : [], accesorios_dispositivo: [],
+          continuo_configurado: continuous, movimientos_continuos_configurados: continuous ? [1] : [],
+          movimientos_continuos: continuous ? [1] : [] },
         catalogo: { tipo, mapa_fisico: 'diana-74hc595-v2', comandos: [
           { codigo: 9, codigo_catalogo: 9, id_comando: 90 },
           { codigo: 1, codigo_catalogo: 1, id_comando: 10 },
         ] },
         detener: { tipo: 'estado', id: 'stop-fixture', estado: 'CONFIRMADO', confirmado: true },
         banco_pulso: { tipo: 'estado', id: 'pulse-fixture', estado: 'CONFIRMADO', confirmado: true },
+        operacion_solicitar: { tipo: 'operacion_pendiente', challenge: 'a'.repeat(32), caducidad_ms: 5000, consentimiento_local: 'flash' },
+        operacion_estado: { tipo, autorizada: true, operation_id: 'a'.repeat(32) },
+        operacion_renovar: { tipo: 'operacion_renovada', operation_id: 'a'.repeat(32), caducidad_ms: 5000 },
+        movimiento_inicio: { tipo: 'movimiento_iniciado', id },
+        movimiento_renovar: { tipo: 'movimiento_renovado', id },
+        movimiento_fin: { tipo, id, sin_inicio: true },
+        operacion_revocar: { tipo },
       };
       if (tipo === 'banco_pulso') {
         assert.equal(codigo, 1);
@@ -90,7 +102,9 @@ async function verifyRole(browser, role, bankFixture = false) {
     const responses = {
       '/health': { api: 'disponible', rds: 'conectado' },
       '/api/control/modo': bankFixture ? { modo: 'wss', mapa_fisico: 'diana-74hc595-v2',
-        movimiento_habilitado: false, parada_habilitada: true, banco_vehiculo: fixtureId } : { modo: 'REAL' },
+        movimiento_habilitado: continuous, parada_habilitada: true, banco_vehiculo: continuous ? null : fixtureId,
+        movimientos_fisicos: continuous ? [1] : [], continuo_configurado: continuous,
+        movimientos_continuos_configurados: continuous ? [1] : [], movimientos_continuos: continuous ? [1] : [] } : { modo: 'REAL' },
       '/api/catalogo': { modelos: [] },
       '/api/vehiculos': [{ id_vehiculo: fixtureId, nombre: 'Unidad de prueba' }],
       [unitPrefix + '/comandos']: [{ id_comando: 90, codigo: 9, activo: 1 }, { id_comando: 10, codigo: 1, activo: 1 }],
@@ -142,6 +156,35 @@ async function verifyRole(browser, role, bankFixture = false) {
   await page.getByRole('button', { name: 'Control', exact: true }).click();
   await page.getByRole('heading', { name: 'Joystick' }).waitFor();
   assert.equal(await page.locator('#identity').textContent(), 'Cuenta de prueba · ' + role);
+  if (continuous) {
+    const armed = page.locator('#arm');
+    await armed.click();
+    await page.getByRole('button', { name: 'Apagado', exact: true }).waitFor();
+    const forward = page.getByRole('button', { name: 'Avanzar', exact: true });
+    await forward.hover();
+    await page.mouse.down();
+    for (let i = 0; i < 30 && !commandsSent.includes('movimiento_renovar'); i++) {
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    await page.mouse.up();
+    for (let i = 0; i < 30 && !commandsSent.includes('movimiento_fin'); i++) {
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    const start = motionRequests.find(message => message.tipo === 'movimiento_inicio');
+    const renew = motionRequests.find(message => message.tipo === 'movimiento_renovar');
+    const end = motionRequests.find(message => message.tipo === 'movimiento_fin');
+    assert.ok(start?.id);
+    assert.equal(renew?.id, start.id);
+    assert.equal(end?.id, start.id);
+    assert.equal(commandsSent.includes('orden'), false);
+    const count = commandsSent.filter(type => type === 'movimiento_renovar').length;
+    await new Promise(resolve => setTimeout(resolve, 350));
+    assert.equal(commandsSent.filter(type => type === 'movimiento_renovar').length, count);
+    assert.deepEqual(errors, []);
+    await page.close();
+    console.log('APROBADA, continuo aislado: autorización, inicio, renovación y fin por liberación');
+    return;
+  }
   assert.equal(await page.locator('#arm').isEnabled(), false);
   if (bankFixture) {
     await page.getByText('ESP8266: conectado y autenticado · mapa compatible · disponible para banco', { exact: true }).waitFor();
@@ -250,7 +293,7 @@ async function verifyRole(browser, role, bankFixture = false) {
 
 (async () => {
   if (process.env.OPERATIONAL_EVIDENCE_DIR) await mkdir(process.env.OPERATIONAL_EVIDENCE_DIR, { recursive: true });
-  for (const [role, bank] of [['ADMINISTRADOR', false], ['USUARIO', false], ['USUARIO', true]]) {
+  for (const [role, bank] of [['ADMINISTRADOR', false], ['USUARIO', false], ['USUARIO', true], ['USUARIO', 'continuo']]) {
     const browser = await chromium.launch({
       executablePath: process.env.CHROMIUM_PATH || undefined,
       args: ['--no-sandbox', '--enable-unsafe-swiftshader'],
