@@ -3,6 +3,7 @@
 #include <ESP8266WiFi.h>
 #include <WebSocketsClient.h>
 #include <WiFiManager.h>
+#include <sys/time.h>
 #include <time.h>
 
 #if __has_include("config_local.h")
@@ -108,6 +109,7 @@ char recentOrders[RECENT_ORDER_COUNT][sizeof(order.id)]{};
 size_t recentIndex = 0;
 bool configured = false;
 bool socketStarted = false;
+bool motionEvents = false;
 bool wifiOnline = false;
 bool wifiPortalRequested = false;
 bool ntpFallback = false;
@@ -177,6 +179,7 @@ void revokeLocalSession() {
 }
 
 void resetLink() {
+  motionEvents = false;
   completedContinuous = {};
   revokeLocalSession();
   allOff();
@@ -415,7 +418,7 @@ bool decodeOrder(JsonObjectConst reply) {
   return true;
 }
 
-bool receiveContinuousMotion(JsonObjectConst reply, uint32_t receivedAt) {
+bool receiveContinuousMotion(JsonObjectConst reply, uint32_t receivedAt, bool pushed = false) {
   const auto code = reply["codigo"];
   const auto sequence = reply["secuencia"];
   const auto lease = reply["vigencia_ms"];
@@ -429,12 +432,21 @@ bool receiveContinuousMotion(JsonObjectConst reply, uint32_t receivedAt) {
       !operationId[0] || strcmp(auth, operationId) ||
       deadlineReached(receivedAt, sessionDeadline) ||
       deadlineReached(receivedAt, operationDeadline) ||
-      receivedAt - pollSentAt >= ORDER_ACCEPT_WINDOW_MS) return false;
+      (!pushed && receivedAt - pollSentAt >= ORDER_ACCEPT_WINDOW_MS)) return false;
 
   const int command = code.as<int>();
   const uint32_t revision = sequence.as<uint32_t>();
-  const uint32_t transit = receivedAt - pollSentAt;
+  uint32_t transit = receivedAt - pollSentAt;
   uint32_t duration = lease.as<uint32_t>();
+  if (pushed) {
+    if (!reply["vence_unix_ms"].is<uint64_t>()) return false;
+    timeval clock{};
+    if (gettimeofday(&clock, nullptr) != 0) return false;
+    const uint64_t unixMs = uint64_t(clock.tv_sec) * 1000 + clock.tv_usec / 1000;
+    const uint64_t expires = reply["vence_unix_ms"].as<uint64_t>();
+    if (expires <= unixMs || expires - unixMs > duration) return false;
+    transit = duration - static_cast<uint32_t>(expires - unixMs);
+  }
   if (command < 1 || command > 8 || duration > MAX_RENEWAL_MS ||
       transit >= duration || transit >= authorization.as<uint32_t>()) return false;
   // El tiempo consumido por la red no prolonga el permiso de movimiento.
@@ -484,6 +496,17 @@ bool receiveContinuousMotion(JsonObjectConst reply, uint32_t receivedAt) {
   return true;
 }
 
+bool sendMessage(JsonDocument &document, Phase nextPhase, bool tracked);
+
+bool sendMotionEventAck(const ContinuousMotion &motion, bool finished) {
+  JsonDocument ack;
+  ack["tipo"] = finished ? "movimiento_fin_ack" : "movimiento_ack";
+  ack["id"] = motion.id;
+  ack["nonce"] = motion.nonce;
+  ack["secuencia"] = motion.sequence;
+  return sendMessage(ack, phase, false);
+}
+
 void onSocket(WStype_t type, uint8_t *payload, size_t length) {
   if (disconnectRequested) return;
   if (type == WStype_CONNECTED) {
@@ -502,7 +525,6 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
   }
   if (type == WStype_PING || type == WStype_PONG) return;
   const uint32_t receivedAt = millis();
-  if (responseExpired(receivedAt)) return;
   if (type != WStype_TEXT || length == 0 || length > MAX_MESSAGE_SIZE) {
     failLink("TRAMA_INVALIDA");
     return;
@@ -515,6 +537,39 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
   }
   const JsonObjectConst reply = document.as<JsonObjectConst>();
   const JsonString kind = reply["tipo"].as<JsonString>();
+
+  if (motionEvents && kind == "parada_evento") {
+    const ContinuousMotion stopped = continuous;
+    if (phase == Phase::Pulsing || (phase == Phase::OrderReady && order.code != STOP_CODE)) {
+      failLink("PARADA_EVENTO_DURANTE_PULSO");
+      return;
+    }
+    allOff();
+    revokeLocalSession();
+    armed = stopConfirmed = false;
+    if (stopped.active() && !sendMotionEventAck(stopped, true)) failLink("ERROR_ACK_DE_PARADA");
+    return;
+  }
+  if (motionEvents && kind == "fin_movimiento_evento") {
+    if (!continuous.active() || strcmp(reply["id"] | "", continuous.id) ||
+        strcmp(reply["nonce"] | "", continuous.nonce) ||
+        !reply["secuencia"].is<uint32_t>() || reply["secuencia"].as<uint32_t>() != continuous.sequence) {
+      failLink("FIN_DE_MOVIMIENTO_INVALIDO");
+      return;
+    }
+    const ContinuousMotion stopped = continuous;
+    allOff();
+    stopConfirmed = true;
+    if (!sendMotionEventAck(stopped, true)) failLink("ERROR_ACK_DE_PARADA");
+    return;
+  }
+  if (responseExpired(receivedAt)) return;
+  if (motionEvents && kind == "movimiento_evento") {
+    if ((phase != Phase::Idle && phase != Phase::AwaitOrder) ||
+        !receiveContinuousMotion(reply, receivedAt, true) ||
+        !sendMotionEventAck(continuous, false)) failLink("MOVIMIENTO_EVENTO_INVALIDO");
+    return;
+  }
 
   if (phase == Phase::DrainIdlePoll) {
     if (kind != "sin_orden") {
@@ -530,6 +585,7 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
 
   if (phase == Phase::AwaitHello && kind == "conexion" &&
       reply["id_vehiculo"].is<uint32_t>() && reply["id_vehiculo"].as<uint32_t>() == VEHICLE_ID) {
+    motionEvents = reply["eventos_movimiento"] == true;
     nextPoll = millis();
     phase = Phase::Idle;
     Serial.println(F("WSS autenticado. Esperando orden de parada."));
@@ -618,12 +674,13 @@ void onSocket(WStype_t type, uint8_t *payload, size_t length) {
   }
 }
 
-bool sendMessage(JsonDocument &document, Phase nextPhase) {
+bool sendMessage(JsonDocument &document, Phase nextPhase, bool tracked) {
   constexpr size_t payloadCapacity = 320;
   char message[WEBSOCKETS_MAX_HEADER_SIZE + payloadCapacity];
   const size_t length = measureJson(document);
   if (length >= payloadCapacity) return false;
   serializeJson(document, message + WEBSOCKETS_MAX_HEADER_SIZE, payloadCapacity);
+  if (!tracked) return socketClient.sendTXT(message, length, true);
   phase = nextPhase;
   const uint32_t started = millis();
   const bool poll = nextPhase == Phase::AwaitOrder;
@@ -651,7 +708,7 @@ void sendCompletion(bool rejected) {
   message["nonce"] = order.nonce;
   message["codigo"] = order.code;
   message["reposo"] = true;
-  if (!sendMessage(message, Phase::AwaitReceipt)) failLink("ERROR_ENVIO_CONFIRMACION");
+  if (!sendMessage(message, Phase::AwaitReceipt, true)) failLink("ERROR_ENVIO_CONFIRMACION");
 }
 
 bool hasValidOperationAuthorization() {
@@ -934,14 +991,14 @@ void loop() {
     nextPoll = now + POLL_INTERVAL_MS;
     JsonDocument request;
     request["tipo"] = "siguiente";
-    request["protocolo"] = 2;
+    request["protocolo"] = motionEvents ? 3 : 2;
     JsonArray capabilities;
     for (int i = 0; i < 8; ++i) {
       if (!continuousMotorLimits[i]) continue;
       if (capabilities.isNull()) capabilities = request["continuo"].to<JsonArray>();
       capabilities.add(i + 1);
     }
-    if (!capabilities.isNull() && sessionRequested) nextPoll = now + 150;
+    if (!motionEvents && !capabilities.isNull() && sessionRequested) nextPoll = now + 150;
 
     if (sessionRequested &&
         deadlineReached(millis(), sessionDeadline)) {
@@ -973,6 +1030,6 @@ void loop() {
     if (sessionRequested && operationId[0] != '\0') {
       request["operation_id"] = operationId;
     }
-    if (!sendMessage(request, Phase::AwaitOrder)) failLink("ERROR_ENVIO_SIGUIENTE");
+    if (!sendMessage(request, Phase::AwaitOrder, true)) failLink("ERROR_ENVIO_SIGUIENTE");
   }
 }

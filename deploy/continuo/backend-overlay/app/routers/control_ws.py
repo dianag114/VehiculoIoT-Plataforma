@@ -7,7 +7,7 @@ import os
 import secrets
 from dataclasses import dataclass, field
 from datetime import timedelta
-from time import monotonic
+from time import monotonic, time_ns
 from threading import RLock
 from uuid import UUID
 
@@ -21,7 +21,7 @@ from app.access.db import Session
 from app.access.models import Command, Device, Execution, State, Unit, Vehicle, now
 from app.access.permissions import physical_owner
 from app.access.security import COOKIE, current, digest, resolve
-from app.routers.websocket import trusted_origin
+from app.routers.websocket import notify_monitor, trusted_origin
 from app.services import simulation as orders
 from app.websockets.presence import DEVICE_IDLE_SECONDS, PRESENCE_SECONDS, device_is_online, devices
 
@@ -82,6 +82,9 @@ class ContinuousMovement:
     until: float
     sequence: int = 0
     ending: bool = False
+    acknowledged: int = 0
+    pending_event: bool = True
+    end_sent: bool = False
 
 
 @dataclass
@@ -102,6 +105,11 @@ class DeviceLink:
     local_operation_until: float = 0.0
     continuous_codes: tuple = ()
     continuous: ContinuousMovement | None = None
+    event_capable: bool = False
+    send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    event_loop: asyncio.AbstractEventLoop | None = None
+    event_ready: asyncio.Event = field(default_factory=asyncio.Event)
+    stop_requested: bool = False
 
 
 def enabled():
@@ -254,6 +262,7 @@ def register_continuous_intent(db, vehicle_id, person, panel, message):
                     or movement.code not in continuous_codes(link)):
                 raise HTTPException(409, "Movimiento continuo caducado")
             movement.until = monotonic() + INTENT_SECONDS
+            movement.pending_event = True
             return {"tipo": "movimiento_renovado", "id": movement.id}
 
         command_id = message.get("id_comando")
@@ -306,6 +315,8 @@ def continuous_poll(db, vehicle_id, link, message, legacy_pending):
         declared = message.get("continuo")
         reported_codes = {code for code in declared if type(code) is int} if isinstance(declared, list) else set()
         link.continuous_codes = tuple(code for code in CONTINUOUS_CODES if code in reported_codes)
+        if link.event_capable:
+            return None
         move = link.continuous
         if not move:
             return None
@@ -349,6 +360,102 @@ def continuous_poll(db, vehicle_id, link, message, legacy_pending):
                 "codigo": move.code, "secuencia": move.sequence, "vigencia_ms": duration,
                 "operation_id": move.panel.operation_id,
                 "operacion_ms": max(duration, min(5000, int((move.panel.operation_until - timestamp) * 1000)))}
+
+
+def next_motion_event(vehicle_id, link):
+    with continuity_lock:
+        if devices.get(vehicle_id) is not link or not link.event_capable:
+            return None
+        if link.stop_requested:
+            link.stop_requested = False
+            if link.continuous:
+                link.continuous.ending = True
+                link.continuous.end_sent = True
+            return {"tipo": "parada_evento"}
+        move = link.continuous
+        if not move:
+            return None
+        timestamp = monotonic()
+        if (move.ending or timestamp >= move.until or not operation_authorized(vehicle_id, move.panel)
+                or move.code not in continuous_codes(link)):
+            move.ending = True
+            if move.sequence and not move.end_sent:
+                move.end_sent = True
+                return {"tipo": "fin_movimiento_evento", "id": move.id, "nonce": move.nonce,
+                        "secuencia": move.sequence}
+            return None
+        if not move.pending_event or move.sequence != move.acknowledged:
+            return None
+        authorization = min(move.panel.operation_until, link.local_operation_until)
+        duration = min(LEASE_MS, int((min(move.until, authorization) - timestamp) * 1000))
+        if duration <= 0:
+            return None
+        move.pending_event = False
+        move.sequence += 1
+        return {"tipo": "movimiento_evento", "id": move.id, "nonce": move.nonce,
+                "codigo": move.code, "secuencia": move.sequence, "vigencia_ms": duration,
+                "vence_unix_ms": time_ns() // 1_000_000 + duration,
+                "operation_id": move.panel.operation_id,
+                "operacion_ms": min(5000, int((authorization - timestamp) * 1000))}
+
+
+def acknowledge_motion_event(vehicle_id, link, message):
+    with continuity_lock:
+        move = link.continuous
+        if (not link.event_capable or not move or not move.sequence
+                or message.get("id") != move.id or message.get("nonce") != move.nonce
+                or type(message.get("secuencia")) is not int or message["secuencia"] != move.sequence):
+            return None
+        finishing = message["tipo"] == "movimiento_fin_ack"
+        if finishing and not move.ending:
+            return None
+        if not finishing:
+            if move.acknowledged == move.sequence:
+                return None
+            move.acknowledged = move.sequence
+            if move.sequence != 1:
+                return None
+        return move, finishing
+
+
+def persist_motion_event(vehicle_id, link, move, finishing):
+    with Session() as db:
+        row = db.get(Execution, move.id, with_for_update=True)
+        changed = bool(row and (row.estado in CONTINUOUS_STATES if finishing else row.estado == CONTINUOUS_STATES[0]))
+        if changed:
+            timestamp = now()
+            if finishing:
+                row.estado = "CONTINUO_FINALIZADO" if row.reportado else "CONTINUO_INTERRUMPIDO"
+            else:
+                row.estado, row.creado, row.reportado = CONTINUOUS_STATES[1], timestamp, True
+            row.actualizado = timestamp
+            set_vehicle_state(db, vehicle_id, True, None if finishing else row.command_id)
+            db.commit()
+    if finishing:
+        with continuity_lock:
+            if link.continuous is move:
+                link.continuous = None
+    return changed
+
+
+async def send_device_events(websocket, vehicle_id, link):
+    while True:
+        await link.event_ready.wait()
+        link.event_ready.clear()
+        async with link.send_lock:
+            event = next_motion_event(vehicle_id, link)
+            if event:
+                await websocket.send_json(event)
+
+
+async def persist_device_events(vehicle_id, link, acknowledgments):
+    while True:
+        record = await acknowledgments.get()
+        try:
+            if await run_in_threadpool(persist_motion_event, vehicle_id, link, *record):
+                notify_monitor(vehicle_id)
+        finally:
+            acknowledgments.task_done()
 
 
 def handle_panel(vehicle_id, cookie, message, panel=None):
@@ -422,6 +529,9 @@ def handle_panel(vehicle_id, cookie, message, panel=None):
                 raise HTTPException(409, "ESP8266 desconectado")
             link = devices.get(vehicle_id)
             with continuity_lock:
+                if op == "detener" and link and link.event_capable and link.event_loop:
+                    link.stop_requested = True
+                    link.event_loop.call_soon_threadsafe(link.event_ready.set)
                 if link and link.continuous:
                     if op != "detener":
                         raise HTTPException(409, "Hay un movimiento continuo activo")
@@ -505,9 +615,8 @@ def handle_device(vehicle_id, token, link, message):
         if polling:
             has_pending = poll_has_pending(db, vehicle_id, token)
             protocol = message.get("protocolo")
-            link.operation_capable = (
-                type(protocol) is int and protocol == 2
-            )
+            link.operation_capable = type(protocol) is int and protocol in (2, 3)
+            link.event_capable = type(protocol) is int and protocol == 3
 
             if not link.operation_capable:
                 revoke_device_operation(vehicle_id, link)
@@ -972,6 +1081,10 @@ async def control(websocket: WebSocket, vehicle_id: int):
                                 vehicle_id, error.status_code, error.detail)
             if result.get("tipo") == "movimiento_iniciado":
                 logger.info("Inicio continuo aceptado vehiculo=%d id=%s", vehicle_id, result["id"])
+            link = devices.get(vehicle_id)
+            if link and message.get("tipo") in {"movimiento_inicio", "movimiento_renovar", "movimiento_fin",
+                                                "detener", "operacion_revocar"}:
+                link.event_ready.set()
             await websocket.send_json({**result, "request_id": request_id})
     except HTTPException:
         await websocket.close(code=1008)
@@ -983,6 +1096,9 @@ async def control(websocket: WebSocket, vehicle_id: int):
         if claimed and control_links.get(vehicle_id) is panel:
             revoke_operation(panel)
             control_links.pop(vehicle_id, None)
+            link = devices.get(vehicle_id)
+            if link:
+                link.event_ready.set()
             try:
                 await run_in_threadpool(
                     cancel_normal_order,
@@ -1009,14 +1125,27 @@ async def device(websocket: WebSocket, vehicle_id: int):
         await websocket.close(code=1008)
         return
     link = DeviceLink(monotonic() - 10)
+    link.event_loop = asyncio.get_running_loop()
     devices[vehicle_id] = link
+    event_sender = event_writer = None
+    acknowledgments = asyncio.Queue(maxsize=8)
     try:
         await run_in_threadpool(handle_device, vehicle_id, token, link, None)
         await websocket.accept()
-        await websocket.send_json({"tipo": "conexion", "id_vehiculo": vehicle_id})
+        await websocket.send_json({"tipo": "conexion", "id_vehiculo": vehicle_id, "eventos_movimiento": True})
+        event_sender = asyncio.create_task(send_device_events(websocket, vehicle_id, link))
+        event_writer = asyncio.create_task(persist_device_events(vehicle_id, link, acknowledgments))
         while True:
             message = await receive_device(websocket, vehicle_id, link)
             started = monotonic()
+            if event_sender.done() or event_writer.done():
+                event_sender.result() if event_sender.done() else event_writer.result()
+            if message.get("tipo") in {"movimiento_ack", "movimiento_fin_ack"}:
+                record = acknowledge_motion_event(vehicle_id, link, message)
+                if record:
+                    acknowledgments.put_nowait(record)
+                link.event_ready.set()
+                continue
             result = await run_in_threadpool(handle_device, vehicle_id, token, link, message)
             processed = monotonic()
             link.last_seen = started
@@ -1048,7 +1177,11 @@ async def device(websocket: WebSocket, vehicle_id: int):
                                  and monotonic() < motion.until and operation_authorized(vehicle_id, motion.panel))
                 if not valid:
                     result = {"tipo": "fin_movimiento", "id": result["id"], "nonce": result["nonce"]}
-            await websocket.send_json(result)
+            async with link.send_lock:
+                # Una parada pendiente se transmite antes de la respuesta ordinaria.
+                if link.stop_requested and (event := next_motion_event(vehicle_id, link)):
+                    await websocket.send_json(event)
+                await websocket.send_json(result)
             sent = monotonic()
             if message.get("tipo") == "siguiente" and sent - started >= SLOW_POLL_SECONDS:
                 logger.warning(
@@ -1057,11 +1190,22 @@ async def device(websocket: WebSocket, vehicle_id: int):
                 )
     except (HTTPException, asyncio.TimeoutError):
         await websocket.close(code=1008)
-    except SQLAlchemyError:
+    except (SQLAlchemyError, asyncio.QueueFull):
         await websocket.close(code=1011)
     except (WebSocketDisconnect, OSError):
         pass
     finally:
+        if event_sender:
+            event_sender.cancel()
+            await asyncio.gather(event_sender, return_exceptions=True)
+        if event_writer:
+            if not event_writer.done():
+                try:
+                    await asyncio.wait_for(acknowledgments.join(), timeout=2)
+                except asyncio.TimeoutError:
+                    pass
+            event_writer.cancel()
+            await asyncio.gather(event_writer, return_exceptions=True)
         link.present = False
         revoke_device_operation(vehicle_id, link)
         try:

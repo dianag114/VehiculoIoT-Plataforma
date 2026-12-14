@@ -17,6 +17,12 @@ from app.websockets.presence import device_is_online
 router = APIRouter(tags=['WebSocket'])
 CHECK_SECONDS = 1.0
 HEARTBEAT_CHECKS = 10
+monitor_notifications: dict[int, set[asyncio.Event]] = {}
+
+
+def notify_monitor(vehicle_id):
+    for notification in monitor_notifications.get(vehicle_id, ()):
+        notification.set()
 
 
 def monitor_snapshot(raw_cookie, vehicle_id):
@@ -81,6 +87,10 @@ async def monitor(websocket: WebSocket, id_vehiculo: int):
         await websocket.close(code=1008, reason='Acceso no autorizado')
         return
     raw_cookie = websocket.cookies.get(COOKIE)
+    notification = asyncio.Event()
+    subscribers = monitor_notifications.setdefault(id_vehiculo, set())
+    subscribers.add(notification)
+    incoming = None
     try:
         revision, orders = await run_in_threadpool(monitor_snapshot, raw_cookie, id_vehiculo)
         online = device_is_online(id_vehiculo)
@@ -88,17 +98,23 @@ async def monitor(websocket: WebSocket, id_vehiculo: int):
         await websocket.send_json({'tipo': 'conexion', 'id_vehiculo': id_vehiculo,
             'revision': revision, 'solo_lectura': True, 'conectado_wss': online, 'ejecuciones': orders})
         checks = 0
+        incoming = asyncio.create_task(websocket.receive())
         while True:
+            notice = asyncio.create_task(notification.wait())
             try:
-                message = await asyncio.wait_for(websocket.receive(), timeout=CHECK_SECONDS)
-            except asyncio.TimeoutError:
-                pass
-            else:
+                done, _ = await asyncio.wait((incoming, notice), timeout=CHECK_SECONDS,
+                                             return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                notice.cancel()
+                await asyncio.gather(notice, return_exceptions=True)
+            if incoming in done:
+                message = incoming.result()
                 if message['type'] == 'websocket.disconnect':
                     return
                 # Frames de aplicación prohibidos. Ping/pong lo maneja Uvicorn.
                 await websocket.close(code=1008, reason='Canal de solo lectura')
                 return
+            notification.clear()
             updated, orders = await run_in_threadpool(monitor_snapshot, raw_cookie, id_vehiculo)
             online_now = device_is_online(id_vehiculo)
             checks += 1
@@ -114,3 +130,10 @@ async def monitor(websocket: WebSocket, id_vehiculo: int):
         await websocket.close(code=1011, reason='No fue posible verificar el acceso')
     except (WebSocketDisconnect, OSError):
         pass
+    finally:
+        if incoming:
+            incoming.cancel()
+            await asyncio.gather(incoming, return_exceptions=True)
+        subscribers.discard(notification)
+        if not subscribers:
+            monitor_notifications.pop(id_vehiculo, None)
