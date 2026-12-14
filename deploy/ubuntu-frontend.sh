@@ -95,7 +95,7 @@ import sys
 
 source, target = map(Path, sys.argv[1:])
 content = source.read_text()
-old = re.compile(r'^([ \t]*(?:alias|root)[ \t]+)/var/www/vehiculoiot/releases/a1e2ac4\.KlItQLGx(?=[/;\s])', re.M)
+old = re.compile(r'^([ \t]*(?:alias|root)[ \t]+)/var/www/vehiculoiot/releases/(?:a1e2ac4\.KlItQLGx|2988a774258c8460b1a2b75d2f22c2557f9e4e93)(?=[/;\s])', re.M)
 stable = re.compile(r'^[ \t]*(?:alias|root)[ \t]+/var/www/vehiculoiot/current(?=[/;\s])', re.M)
 updated, count = old.subn(r'\g<1>/var/www/vehiculoiot/current', content)
 if count == 0 and not stable.search(content):

@@ -3,9 +3,9 @@ import { createOperationSession } from './core/operation-session.js?v=diana-flas
 import { readableCommand, readableDate } from './monitoreo/format.js';
 import { api } from './core/api-client.js?v=mandos-20261214';
 import { operationOrigin } from './core/config.js?v=diana-historial-20261210';
-import { hasVerifiedSafetyContract } from './core/physical-release.js?v=mapa-v2';
-import { monitorChannel, controlChannel } from './core/ws-client.js?v=mapa-v2';
-import { mountBank } from './core/bank.js?v=mapa-v2';
+import { hasBankContract, hasVerifiedSafetyContract } from './core/physical-release.js?v=banco-v2';
+import { monitorChannel, controlChannel } from './core/ws-client.js?v=banco-v2';
+import { mountBank } from './core/bank.js?v=banco-v2';
 import { accessoryCodes, commandKeys, isAccessoryCode, isPhysicalCode, isPhysicalMovement, labels, PHYSICAL_MAP } from './control/command-catalog.js?v=mapa-v2';
 import { mountPractice } from './control/modalities.js?v=mapa-v2';
 import { mountResources } from './administracion/resources.js?v=diana-continuo';
@@ -65,6 +65,8 @@ const operationSession = createOperationSession({
   onExpired: reason => { void emergencyStop(reason); },
 });
 let deviceReady = false;
+let deviceControl;
+let deviceControlRequest;
 let presenceRevision = 0;
 let serverAllowsReal = false;
 let releaseConfiguration;
@@ -93,13 +95,15 @@ let continuousInput, continuousFrame, continuousFrameTimer, queuedJoystickCode;
 const physicalAckTimeoutMs = 2200; // La orden aún caduca a los 3000 ms en el servidor.
 const movementIntervalMs = 350;
 const bank = mountBank({
-  eligible: () => !virtualMode && eligible() && releaseConfiguration?.banco_vehiculo === Number(selected.id_vehiculo),
-  ready: () => deviceReady && stopAvailable() && !transition && !stopOrder && !armed && !arming && !preview && !virtualMode && !document.hidden &&
+  eligible: () => !virtualMode && eligible() && hasBankContract(releaseConfiguration, selected?.id_vehiculo),
+  ready: () => deviceControl?.banco_disponible === true && deviceReady && commands.has(9) && stopAvailable() && !transition && !stopOrder && !armed && !arming && !preview && !virtualMode && !document.hidden &&
     releaseConfiguration?.banco_vehiculo === Number(selected.id_vehiculo),
-  pulse(code, stopId) {
+  allowsCode: code => commands.has(code),
+  vehicleId: () => selected?.id_vehiculo,
+  pulse(code, stopId, onReceipt) {
     ++physicalSequence;
     update({ requested: physicalLabel(code) });
-    return sendPhysical(code, channel, undefined, user.csrf, stopId);
+    return sendPhysical(code, channel, undefined, user.csrf, stopId, undefined, onReceipt);
   },
 });
 
@@ -162,7 +166,8 @@ function eligible() {
 }
 
 function ready() {
-  return !preview && !virtualMode && !bank.inProgress() && hasVerifiedSafetyContract(releaseConfiguration) && eligible() && deviceReady && channel?.isReady() && commands.has(9) &&
+  return !preview && !virtualMode && !bank.inProgress() && hasVerifiedSafetyContract(releaseConfiguration) && eligible() && deviceReady && deviceControl?.mapa_compatible === true &&
+    deviceControl.liberacion_normal === true && deviceControl.movimientos_fisicos?.length > 0 && channel?.isReady() && commands.has(9) &&
     typeof user.csrf === 'string' && Boolean(user.csrf) && !document.hidden && document.hasFocus();
 }
 
@@ -181,17 +186,41 @@ function refreshControls() {
       ? 'Apagado'
       : 'Encendido';
   $('arm').dataset.armed = String(armed);
-  $('mode-label').textContent = virtualMode || preview ? 'Simulación local' : armed ? 'Habilitado' : 'Bloqueado';
+  const bankConfigured = selected && eligible() && hasBankContract(releaseConfiguration, selected.id_vehiculo);
+  $('mode-label').textContent = virtualMode || preview ? 'Simulación local' :
+    armed ? 'Habilitado' : bankConfigured ? 'Banco de pruebas' : 'Bloqueado';
   const blockers = [];
   if (!selected) blockers.push('Selecciona una unidad');
-  else if (!deviceReady) blockers.push('Comprueba la conexión del dispositivo');
-  if (!hasVerifiedSafetyContract(releaseConfiguration)) blockers.push('Movimiento pendiente de validación física');
-  if (selected && deviceReady && !eligible()) blockers.push('La sesión o unidad no autoriza el control');
-  else if (selected && deviceReady && !channel?.isReady()) blockers.push('Canal de control sin conexión');
-  notice(virtualMode || preview ? 'Simulación local · solo gemelo digital.' :
+  else if (!eligible()) blockers.push('Necesitas una sesión de operador asignada a esta unidad y control WSS habilitado');
+  else if (!channel?.isReady()) blockers.push('Canal de control sin conexión. Cierra otros paneles de control e inténtalo de nuevo');
+  else if (!deviceControl) blockers.push('FastAPI aún no confirmó la identidad y el mapa del ESP8266');
+  else if (!deviceControl.conectado) blockers.push('ESP8266 desconectado del servidor');
+  else if (!deviceControl.mapa_compatible) blockers.push('ESP8266 autenticado con mapa físico incompatible');
+  else if (!commands.has(9)) blockers.push('DETENER falta en el catálogo físico autorizado');
+  if (bankConfigured) blockers.push('Encendido bloqueado durante el banco. Usa DETENER y abre Banco de pruebas');
+  else if (!hasVerifiedSafetyContract(releaseConfiguration)) blockers.push('El servidor no ha liberado la operación normal');
+  else if (deviceControl && !deviceControl.movimientos_fisicos?.length) blockers.push('El servidor no ha habilitado códigos físicos para esta unidad');
+  notice(virtualMode || preview ?
+    (bankConfigured ? 'Demostración activa. Sal para abrir el banco de la unidad.' : 'Demostración activa.') :
     user?.rol === 'ADMINISTRADOR' ? 'Administración: la operación física requiere iniciar sesión como operador asignado.' :
     armed ? 'Control habilitado.' : arming && armingStatus ? armingStatus :
     blockers.length ? blockers.join(' · ') + '.' : lastSafetyStop ?? 'Control desarmado.');
+  const capability = deviceControl;
+  $('physical-device-status').textContent = !capability ? 'ESP8266: estado autenticado sin verificar' :
+    !capability.conectado ? 'ESP8266: desconectado' :
+    !capability.mapa_compatible ? 'ESP8266: conectado y autenticado · mapa incompatible' :
+    'ESP8266: conectado y autenticado · mapa compatible · ' +
+    (capability.operacion_autorizada ? 'sesión física autorizada' :
+      capability.banco_disponible ? 'disponible para banco' :
+      capability.liberacion_normal && capability.movimientos_fisicos?.length ? 'listo para solicitar autorización' :
+      'operación física bloqueada');
+  $('physical-capabilities').textContent = !capability?.mapa_compatible ? '' :
+    ['Luz', 'Música'].map((label, index) => {
+      const codes = index ? [14, 15] : [12, 13];
+      const reported = codes.every(code => capability.accesorios_dispositivo?.includes(code));
+      const allowed = codes.every(code => capability.movimientos_fisicos?.includes(code));
+      return label + ': ' + (allowed ? 'autorizada' : reported ? 'anunciada por ESP8266, pendiente de liberación' : 'deshabilitada en ESP8266');
+    }).join(' · ');
   $('virtual-mode').disabled = transition || armed || arming || Boolean(stopOrder || activeOrder || demoRun) ||
     physicalNeedsStop || bank.inProgress();
   $('virtual-mode').setAttribute('aria-pressed', String(virtualMode));
@@ -484,6 +513,7 @@ async function refreshMonitor(generation = epoch) {
   try {
     const [stateResult, historyResult] = await Promise.allSettled([api.state(id), api.history(id)]);
     if (generation !== epoch) return;
+    void refreshDeviceControl();
     if (requestedPresence === presenceRevision) {
       applyDevicePresence(stateResult.status === 'fulfilled' ? stateResult.value.conectado : null);
     }
@@ -585,6 +615,7 @@ function monitor(generation) {
 }
 
 function closeControl() {
+  deviceControl = undefined;
   physicalAccessories.luz = physicalAccessories.sonido = null;
   syncVirtualAccessories();
   connectionEpoch += 1;
@@ -597,6 +628,40 @@ function closeControl() {
   channel = undefined;
   commands = new Map();
   bank.reset();
+}
+
+async function refreshDeviceControl() {
+  const socket = channel;
+  if (!socket?.isReady() || deviceControlRequest === socket) return;
+  deviceControlRequest = socket;
+  try {
+    const status = await socket.deviceStatus();
+    if (channel !== socket || Number(status.id_vehiculo) !== Number(selected?.id_vehiculo)) return;
+    deviceControl = status.tipo === 'estado_control' ? status : undefined;
+    if (deviceControl) {
+      if (releaseConfiguration?.mapa_fisico === PHYSICAL_MAP && typeof status.banco_configurado === 'boolean') {
+        releaseConfiguration = {
+          ...releaseConfiguration,
+          movimiento_habilitado: status.liberacion_normal,
+          banco_vehiculo: status.banco_configurado ? status.id_vehiculo : null,
+          movimientos_fisicos: status.movimientos_fisicos,
+          continuo_configurado: status.continuo_configurado,
+          movimientos_continuos_configurados: status.movimientos_continuos_configurados,
+          movimientos_continuos: status.movimientos_continuos,
+        };
+      }
+      presenceRevision += 1;
+      applyDevicePresence(deviceControl.conectado);
+    }
+  } catch {
+    if (channel === socket) {
+      deviceControl = undefined;
+      if (armed || arming) void emergencyStop('El servidor dejó de confirmar el estado físico.');
+    }
+  } finally {
+    if (deviceControlRequest === socket) deviceControlRequest = undefined;
+    if (channel === socket) refreshControls();
+  }
 }
 
 async function connectControl() {
@@ -617,6 +682,7 @@ async function connectControl() {
       if (status !== 'Conectado') {
         if (status === 'Desconectado') {
           channel = undefined;
+          deviceControl = undefined;
           commands = new Map();
           bank.reset();
           clearTimeout(physicalDeadline);
@@ -630,6 +696,7 @@ async function connectControl() {
         return;
       }
       controlRetryAttempts = 0;
+      void refreshDeviceControl();
       refreshControls();
       Promise.all([socket.catalog(), api.commands(id)]).then(([result, rest]) => {
         if (channel !== socket) return;
@@ -663,7 +730,7 @@ async function connectControl() {
   }
 }
 
-async function sendPhysical(code, socket, commandId, csrf, bankStopId, modality) {
+async function sendPhysical(code, socket, commandId, csrf, bankStopId, modality, onReceipt) {
   const current = connectionEpoch;
   const sequence = physicalSequence;
   const stillCurrent = () => current === connectionEpoch && socket === channel && sequence === physicalSequence;
@@ -679,6 +746,7 @@ async function sendPhysical(code, socket, commandId, csrf, bankStopId, modality)
       result = await socket.order(commandId, authorization, csrf, undefined, modality);
     }
     const id = result.id;
+    if (id && stillCurrent()) onReceipt?.(id);
     report(result.estado ?? 'Respuesta WSS recibida');
     for (let attempt = 0; id && ['ACEPTADO', 'ENVIADO'].includes(result.estado) && attempt < 15; attempt++) {
       await pause(220);
@@ -687,11 +755,10 @@ async function sendPhysical(code, socket, commandId, csrf, bankStopId, modality)
       report(result.estado);
     }
     if (id && result.id === id && result.estado === 'CONFIRMADO' && result.confirmado === true) {
-      if (stillCurrent()) {
-        if (code === 9) bank.confirm(id);
-        if (isAccessoryCode(code)) recordPhysicalAccessory(code);
-        void refreshMonitor();
-      }
+      if (!stillCurrent()) return false;
+      if (code === 9) bank.confirm(id);
+      if (isAccessoryCode(code)) recordPhysicalAccessory(code);
+      void refreshMonitor();
       return true;
     }
     report('Sin confirmación del dispositivo · ' + (result.estado ?? 'sin estado'));
@@ -1151,7 +1218,8 @@ async function startSession(profile) {
     const configuration = await api.mode().catch(() => null);
     releaseConfiguration = configuration;
     serverAllowsReal = configuration?.modo === 'wss';
-    setVirtualMode(user.rol === 'ADMINISTRADOR' || !hasVerifiedSafetyContract(configuration));
+    setVirtualMode(user.rol === 'ADMINISTRADOR' ||
+      (!hasVerifiedSafetyContract(configuration) && !hasBankContract(configuration)));
     await loadUnits();
   } catch (error) {
     if (error.status === 401) expireSession();

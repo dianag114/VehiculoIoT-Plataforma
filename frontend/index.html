@@ -83,6 +83,8 @@
             <button id="virtual-mode" type="button" aria-pressed="false">Demostración virtual</button>
           </div>
           <p id="operation-help" class="muted">Encendido y Apagado habilitan y revocan la sesión de control.</p>
+          <p id="physical-device-status" role="status">ESP8266: estado autenticado sin verificar</p>
+          <p id="physical-capabilities" class="muted"></p>
           <p id="notice" role="status"></p>
           <p id="physical-stop-result" class="muted" role="status" hidden></p>
           <div id="control-stored-demos" class="operation-actions" hidden></div>
@@ -105,6 +107,17 @@
           </select>
           <p><label><input id="bench-ready" type="checkbox"> Motores sin alimentación y ARM ONE ejecutado localmente</label></p>
           <button id="bench-pulse" type="button" disabled>Enviar un pulso de banco</button>
+          <form id="bench-measurement" hidden>
+            <p id="bench-execution"></p>
+            <label>Reposo <select id="bench-idle" required><option value="">Selecciona</option><option value="bajo">Bajo</option><option value="alto">Alto</option></select></label>
+            <label>Activo <select id="bench-active" required><option value="">Selecciona</option><option value="bajo">Bajo</option><option value="alto">Alto</option></select></label>
+            <label>Duración medida en ms <input id="bench-duration" type="number" min="0.01" step="0.01" required></label>
+            <label><input id="bench-returned" type="checkbox"> Observé el regreso a reposo</label>
+            <button type="submit">Registrar medición</button>
+          </form>
+          <p id="bench-summary" class="muted" role="status">Sin mediciones en esta sesión.</p>
+          <label><input id="bench-recovery" type="checkbox"> Verifiqué reposo tras reinicio y pérdida de enlace</label>
+          <button id="bench-export" type="button" disabled>Descargar informe de banco</button>
         </details>
         <div id="panel-manual" class="practice"></div>
         <div id="panel-vision" class="practice" hidden></div>
@@ -230,6 +243,6 @@
   </main>
   </div>
   <footer>Desarrollado por Diana Laura González Rivera · 2026.</footer>
-  <script type="module" src="./assets/js/app.js?v=mapa-v2"></script>
+  <script type="module" src="./assets/js/app.js?v=banco-v2"></script>
 </body>
 </html>

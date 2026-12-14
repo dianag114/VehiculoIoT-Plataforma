@@ -28,7 +28,7 @@ export function controlChannel(id, onStatus = ()=>{}) {
       try{socket.send(JSON.stringify({...message,mapa_fisico:PHYSICAL_MAP,request_id}));}catch(e){clearTimeout(timer);pending.delete(request_id);reject(e);}
     });
   }
-  return {catalog:()=>request({tipo:'catalogo'}),status:id=>request({tipo:'estado',id}),
+  return {catalog:()=>request({tipo:'catalogo'}),deviceStatus:()=>request({tipo:'estado_control'}),status:id=>request({tipo:'estado',id}),
     order:(command,operationId,csrf,key=crypto.randomUUID(),modalidad)=>request({
       tipo:'orden',id_comando:command,operation_id:operationId,csrf,clave:key,modalidad
     }),

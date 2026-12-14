@@ -128,7 +128,7 @@ def physical_release_validated():
 def physical_movement_codes():
     if not physical_release_validated():
         return ()
-    configured = {value.strip() for value in os.getenv("IOT_PHYSICAL_MOVEMENT_CODES", "1,2").split(",")}
+    configured = {value.strip() for value in os.getenv("IOT_PHYSICAL_MOVEMENT_CODES", "").split(",")}
     if not configured <= {str(code) for code in CONTINUOUS_CODES + ACCESSORY_CODES}:
         return ()
     return tuple(code for code in CONTINUOUS_CODES + ACCESSORY_CODES if str(code) in configured)
@@ -136,7 +136,7 @@ def physical_movement_codes():
 
 def physical_codes_for(vehicle_id):
     link = devices.get(vehicle_id)
-    if vehicle_id != BANK_VEHICLE or not link or not link.physical_map_ok:
+    if vehicle_id != BANK_VEHICLE or not link or not link.physical_map_ok or not device_is_online(vehicle_id):
         return ()
     return tuple(code for code in physical_movement_codes()
                  if code not in ACCESSORY_CODES or code in link.accessory_codes)
@@ -154,6 +154,30 @@ def control_mode(person=Depends(current)):
             "movimientos_continuos_configurados": list(configured_continuous_codes()),
             "movimientos_continuos": list(continuous_codes(devices.get(1))),
             "banco_vehiculo": None if physical_release_validated() else BANK_VEHICLE}
+
+
+def device_control_status(vehicle_id, panel):
+    link = devices.get(vehicle_id)
+    authenticated = bool(link and link.registered)
+    online = authenticated and device_is_online(vehicle_id)
+    compatible = bool(online and link.physical_map_ok)
+    bank = vehicle_id == BANK_VEHICLE and not physical_release_validated()
+    return {
+        "tipo": "estado_control",
+        "id_vehiculo": vehicle_id,
+        "autenticado": authenticated,
+        "conectado": online,
+        "mapa_compatible": compatible,
+        "banco_configurado": bank,
+        "banco_disponible": bank and compatible,
+        "liberacion_normal": physical_release_validated(),
+        "operacion_autorizada": operation_authorized(vehicle_id, panel),
+        "movimientos_fisicos": list(physical_codes_for(vehicle_id)),
+        "accesorios_dispositivo": list(link.accessory_codes) if compatible else [],
+        "continuo_configurado": os.getenv("IOT_WSS_CONTINUOUS_ENABLED") == "1",
+        "movimientos_continuos_configurados": list(configured_continuous_codes()),
+        "movimientos_continuos": list(continuous_codes(link)) if compatible else [],
+    }
 
 
 def catalog_command(db, vehicle_id, command_id):
@@ -569,7 +593,7 @@ def handle_panel(vehicle_id, cookie, message, panel=None):
     with Session() as db:
         person, session = resolve(db, cookie)
         op = message.get("tipo") if message is not None else None
-        if op in ("movimiento_renovar", "operacion_renovar"):
+        if op in ("movimiento_renovar", "operacion_renovar", "estado_control"):
             unit = db.get(Unit, vehicle_id)
             if unit is None:
                 raise HTTPException(403, "Unidad no autorizada")
@@ -580,6 +604,8 @@ def handle_panel(vehicle_id, cookie, message, panel=None):
             return None
         if op in {"catalogo", "orden", "banco_pulso", "movimiento_inicio", "movimiento_renovar"} and message.get("mapa_fisico") != PHYSICAL_MAP:
             raise HTTPException(409, "Actualiza el panel al mapa físico de la excavadora")
+        if op == "estado_control":
+            return device_control_status(vehicle_id, panel)
         if op == "catalogo":
             rows = db.scalars(select(Command).where(
                 Command.id_vehiculo == vehicle_id, Command.activo == True,

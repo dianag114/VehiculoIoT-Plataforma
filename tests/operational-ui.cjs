@@ -13,7 +13,7 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
   '.woff2': 'font/woff2', '.png': 'image/png', '.webp': 'image/webp',
   '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.task': 'application/octet-stream' };
 
-async function verifyRole(browser, role) {
+async function verifyRole(browser, role, bankFixture = false) {
   const page = await browser.newPage({ viewport: { width: 1360, height: 890 } });
   const evidence = process.env.OPERATIONAL_EVIDENCE_DIR;
   async function capture(label) {
@@ -22,6 +22,7 @@ async function verifyRole(browser, role) {
   const errors = [];
   const writes = [];
   const websocketRequests = [];
+  const commandsSent = [];
   let active = true;
   let authReads = 0;
   if (process.env.TRACE_CAMERA) {
@@ -33,7 +34,30 @@ async function verifyRole(browser, role) {
   page.on('pageerror', error => errors.push(error.message));
   await page.routeWebSocket('**/*', socket => {
     websocketRequests.push(socket.url());
-    socket.close({ code: 1008, reason: 'Prueba WSS aislada' });
+    if (!bankFixture || !new URL(socket.url()).pathname.startsWith('/ws/control/')) {
+      socket.close({ code: 1008, reason: 'Prueba WSS aislada' });
+      return;
+    }
+    socket.onMessage(raw => {
+      const { tipo, request_id, codigo, parada_id } = JSON.parse(raw);
+      commandsSent.push(tipo);
+      const replies = {
+        estado_control: { tipo, id_vehiculo: fixtureId, autenticado: true, conectado: true,
+          mapa_compatible: true, banco_configurado: true, banco_disponible: true, liberacion_normal: false,
+          operacion_autorizada: false, movimientos_fisicos: [], accesorios_dispositivo: [] },
+        catalogo: { tipo, mapa_fisico: 'diana-74hc595-v2', comandos: [
+          { codigo: 9, codigo_catalogo: 9, id_comando: 90 },
+          { codigo: 1, codigo_catalogo: 1, id_comando: 10 },
+        ] },
+        detener: { tipo: 'estado', id: 'stop-fixture', estado: 'CONFIRMADO', confirmado: true },
+        banco_pulso: { tipo: 'estado', id: 'pulse-fixture', estado: 'CONFIRMADO', confirmado: true },
+      };
+      if (tipo === 'banco_pulso') {
+        assert.equal(codigo, 1);
+        assert.equal(parada_id, 'stop-fixture');
+      }
+      socket.send(JSON.stringify({ request_id, ...replies[tipo] }));
+    });
   });
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
@@ -65,10 +89,11 @@ async function verifyRole(browser, role) {
     }
     const responses = {
       '/health': { api: 'disponible', rds: 'conectado' },
-      '/api/control/modo': { modo: 'REAL' },
+      '/api/control/modo': bankFixture ? { modo: 'wss', mapa_fisico: 'diana-74hc595-v2',
+        movimiento_habilitado: false, parada_habilitada: true, banco_vehiculo: fixtureId } : { modo: 'REAL' },
       '/api/catalogo': { modelos: [] },
       '/api/vehiculos': [{ id_vehiculo: fixtureId, nombre: 'Unidad de prueba' }],
-      [unitPrefix + '/comandos']: [{ id_comando: 90, codigo: 9, activo: 1 }],
+      [unitPrefix + '/comandos']: [{ id_comando: 90, codigo: 9, activo: 1 }, { id_comando: 10, codigo: 1, activo: 1 }],
       [unitPrefix + '/estado']: { conectado: 1, fecha_actualizacion: new Date().toISOString() },
       [unitPrefix + '/historial']: [{ id_historial: 1, codigo: 9, comando: 'DETENER', origen: 'ESP8266_ACK' }],
       [unitPrefix + '/demos']: [{ id_demo: 11, nombre: 'Registro de prueba' }],
@@ -118,6 +143,40 @@ async function verifyRole(browser, role) {
   await page.getByRole('heading', { name: 'Joystick' }).waitFor();
   assert.equal(await page.locator('#identity').textContent(), 'Cuenta de prueba · ' + role);
   assert.equal(await page.locator('#arm').isEnabled(), false);
+  if (bankFixture) {
+    await page.getByText('ESP8266: conectado y autenticado · mapa compatible · disponible para banco', { exact: true }).waitFor();
+    assert.equal(await page.locator('#mode-label').textContent(), 'Banco de pruebas');
+    assert.equal(await page.locator('#arm').isEnabled(), false);
+    await page.locator('#bench summary').click();
+    assert.equal(await page.locator('#bench-pulse').isEnabled(), false);
+    assert.equal(await page.locator('#bench-code option[value="2"]').isDisabled(), true);
+    await page.locator('#stop').click();
+    await page.getByText(/DETENER confirmado · stop-fixture/).waitFor();
+    await page.locator('#bench-ready').check();
+    await page.locator('#bench-pulse').click();
+    await page.getByText(/Q0 · ACK pulse-fixture/).waitFor();
+    await page.locator('#bench-idle').selectOption('bajo');
+    await page.locator('#bench-active').selectOption('alto');
+    await page.locator('#bench-duration').fill('180');
+    await page.locator('#bench-returned').check();
+    await page.getByRole('button', { name: 'Registrar medición' }).click();
+    await page.getByText(/1 de 8 salidas/).waitFor();
+    await page.locator('#bench-recovery').check();
+    const downloadPromise = page.waitForEvent('download');
+    await page.locator('#bench-export').click();
+    const download = await downloadPromise;
+    const saved = JSON.parse(await readFile(await download.path(), 'utf8'));
+    assert.deepEqual(saved.candidatos_para_revision, [1]);
+    assert.equal(saved.mediciones_de_operadora[0].id_ejecucion, 'pulse-fixture');
+    assert.equal(saved.mediciones_de_operadora[0].id_parada, 'stop-fixture');
+    assert.equal(await page.locator('#arm').isEnabled(), false);
+    assert.equal(await page.locator('#bench-pulse').isEnabled(), false);
+    assert.deepEqual(commandsSent.filter(type => ['detener', 'banco_pulso', 'orden'].includes(type)), ['detener', 'banco_pulso']);
+    assert.deepEqual(errors, []);
+    await page.close();
+    console.log('APROBADA, banco aislado: entrada directa, ACK, medición y revisión sin desbloqueo');
+    return;
+  }
   assert.equal(await page.locator('#stop').isEnabled(), true);
   assert.equal(await page.locator('#physical-stop').isEnabled(), false);
   assert.equal(await page.locator('#monitor').getAttribute('open'), null);
@@ -191,12 +250,12 @@ async function verifyRole(browser, role) {
 
 (async () => {
   if (process.env.OPERATIONAL_EVIDENCE_DIR) await mkdir(process.env.OPERATIONAL_EVIDENCE_DIR, { recursive: true });
-  for (const role of ['ADMINISTRADOR', 'USUARIO']) {
+  for (const [role, bank] of [['ADMINISTRADOR', false], ['USUARIO', false], ['USUARIO', true]]) {
     const browser = await chromium.launch({
       executablePath: process.env.CHROMIUM_PATH || undefined,
       args: ['--no-sandbox', '--enable-unsafe-swiftshader'],
     });
-    try { await verifyRole(browser, role); }
+    try { await verifyRole(browser, role, bank); }
     finally { await browser.close(); }
   }
 })().catch(error => {
