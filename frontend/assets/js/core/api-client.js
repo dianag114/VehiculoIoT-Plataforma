@@ -27,14 +27,14 @@ export async function request(path, {
 }
 
 export const api = Object.freeze({
-  health: () => request(endpoints.health, { credentials: 'omit' }),
+  health: () => request(endpoints.health, { credentials: 'same-origin' }),
   me: () => request(endpoints.me),
   login: (email, password) => request(endpoints.login, { method: 'POST', body: { email, password } }),
   logout: async () => {
     const { csrf } = await request(endpoints.me);
     return request(endpoints.logout, { method: 'POST', csrf });
   },
-  catalog: () => request(endpoints.catalog, { credentials: 'omit' }),
+  catalog: () => request(endpoints.catalog, { credentials: 'same-origin' }),
   vehicles: () => request(endpoints.vehicles),
   commands: id => request(endpoints.commands(id)),
   state: id => request(endpoints.state(id)),
