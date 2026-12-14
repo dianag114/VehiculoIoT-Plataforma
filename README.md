@@ -50,3 +50,5 @@ Administrador y usuario dependen de `/api/me` y acceden a las unidades que les d
 [Recuperación visual](docs/recuperacion-visual.md) · [Auditoría](docs/auditoria.md) · [Despliegue y reversión](docs/despliegue.md) · [Pruebas](docs/pruebas.md)
 
 Desarrollado por Diana Laura González Rivera · 2026.
+
+Para instalar y validar la unidad física, sigue la [puesta en servicio del mapa v2](docs/puesta-en-servicio-v2.md).

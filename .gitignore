@@ -9,3 +9,6 @@ __pycache__/
 *.key
 *.sql.gz
 test-results/
+
+# Credenciales locales del vehículo
+/firmware/DianaOperacion/config_local.h
