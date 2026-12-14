@@ -5,6 +5,7 @@ const status = await fetch('/api/migration-status', {cache:'no-store',credential
   .then(r=>r.ok?r.json():null).catch(()=>null);
 export const backendIntegrated = status?.privateAccess === true && status?.origin === location.origin;
 export const operationOrigin = backendIntegrated && location.protocol === 'https:' && location.hostname.endsWith('.vercel.app');
+export const monitoringEnabled = operationOrigin && status?.monitoring === true;
 export const websocketEnabled = operationOrigin && status?.websocket === true;
 export const endpoints = Object.freeze({
   health: '/health',

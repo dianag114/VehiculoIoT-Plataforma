@@ -1,5 +1,5 @@
 import { PHYSICAL_MAP } from '../control/command-catalog.js?v=mapa-v2';
-import {API_BASE,endpoints,operationOrigin,websocketEnabled} from './config.js?v=diana-historial-20261210';
+import {API_BASE,endpoints,operationOrigin,websocketEnabled,monitoringEnabled} from './config.js?v=diana-historial-20261210';
 
 export function controlChannel(id, onStatus = ()=>{}) {
   if(!websocketEnabled || !operationOrigin || location.origin !== API_BASE) throw new Error('Abre la plataforma en el dominio HTTPS del servidor');
@@ -63,11 +63,14 @@ export function controlChannel(id, onStatus = ()=>{}) {
 }
 
 export function monitorChannel(id,onEvent,onStatus=()=>{}){
-  if(!websocketEnabled || !operationOrigin || location.origin!==API_BASE)throw new Error('Origen no autorizado');
+  if(!monitoringEnabled || !operationOrigin || location.origin!==API_BASE)throw new Error('Origen no autorizado');
   const socket=new WebSocket(endpoints.monitor(id));
   const openingTimeout=setTimeout(()=>socket.close(),9000);
-  socket.onopen=()=>{clearTimeout(openingTimeout);onStatus('Conectado');};
-  socket.onmessage=e=>{try{const data=JSON.parse(e.data);if (data.id_vehiculo == null || Number(data.id_vehiculo) === Number(id)) onEvent(data);}catch{}};
+  socket.onopen=()=>onStatus('Verificando enlace');
+  socket.onmessage=e=>{try{const data=JSON.parse(e.data);if(Number(data.id_vehiculo)===Number(id)){
+    if(data.tipo==='conexion' && data.solo_lectura===true){clearTimeout(openingTimeout);onStatus('Conectado');}
+    onEvent(data);
+  }}catch{}};
   socket.onclose = event => {
     clearTimeout(openingTimeout);
     onStatus(event.code === 1008 ? 'No autorizado' : 'Desconectado');

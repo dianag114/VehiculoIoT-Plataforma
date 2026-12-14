@@ -6,5 +6,5 @@ module.exports=function(req,res){
   const ready=Boolean(cfg?.privateAccess);
   res.status(200);
   if(req.method==='HEAD')return res.end();
-  return res.json({privateAccess:ready,websocket:Boolean(cfg?.websocket),origin:cfg?.origin||null});
+  return res.json({privateAccess:ready,monitoring:Boolean(cfg?.monitoring),websocket:Boolean(cfg?.websocket),origin:cfg?.origin||null});
 };

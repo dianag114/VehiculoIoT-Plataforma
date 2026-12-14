@@ -2,7 +2,7 @@ import { mountDashboard } from './administracion/dashboard.js';
 import { createOperationSession } from './core/operation-session.js?v=diana-flash-local';
 import { readableCommand, readableDate } from './monitoreo/format.js';
 import { api } from './core/api-client.js?v=mandos-20261214';
-import { operationOrigin, websocketEnabled } from './core/config.js?v=diana-historial-20261210';
+import { operationOrigin, websocketEnabled, monitoringEnabled } from './core/config.js?v=diana-historial-20261210';
 import { hasBankContract, hasVerifiedSafetyContract } from './core/physical-release.js?v=continuo-operativo';
 import { monitorChannel, controlChannel } from './core/ws-client.js?v=continuo-operativo';
 import { mountBank } from './core/bank.js?v=continuo-operativo';
@@ -594,6 +594,7 @@ async function refreshMonitor(generation = epoch) {
 }
 
 function monitor(generation) {
+  if (!monitoringEnabled) { update({wss:'Monitoreo pendiente de habilitar'}); return; }
   if (generation !== epoch || !selected || !operationOrigin || monitorForbidden) return;
   let delay = 1000;
   update({ wss: 'Reconectando' });

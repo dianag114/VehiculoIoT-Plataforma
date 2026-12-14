@@ -1,7 +1,7 @@
 'use strict';
 const {createServer}=require('node:http');
 const {WebSocket,WebSocketServer}=require('ws');
-const {settings,wsRoute}=require('../server/proxy-policy.cjs');
+const {settings,wsRoute,channelAllowed}=require('../server/proxy-policy.cjs');
 const server=createServer((req,res)=>{res.writeHead(426,{'Cache-Control':'no-store'});res.end();});
 const wss=new WebSocketServer({server,path:'/api/ws',maxPayload:16384,perMessageDeflate:false});
 wss.on('connection',(client,req)=>{
@@ -9,7 +9,7 @@ wss.on('connection',(client,req)=>{
   const query=new URL(req.url,'http://localhost').searchParams;
   const channel=query.get('channel'),id=query.get('vehicle');
   const path=wsRoute(channel,id);
-  if(!cfg?.websocket || !path || query.getAll('channel').length!==1 || query.getAll('vehicle').length!==1){
+  if(!channelAllowed(cfg,channel) || !path || query.getAll('channel').length!==1 || query.getAll('vehicle').length!==1){
     client.close(1008,'Canal no habilitado');return;
   }
   const headers={};
@@ -43,7 +43,10 @@ wss.on('connection',(client,req)=>{
     }
     to.send(data,{binary:false},err=>{if(err)closeBoth();});
   }
-  client.on('message',(data,binary)=>forward(upstream,data,binary));
+  client.on('message',(data,binary)=>{
+    if(channel==='monitoreo'){closeBoth(1008,'Canal de solo lectura');return;}
+    forward(upstream,data,binary);
+  });
   upstream.on('message',(data,binary)=>forward(client,data,binary));
   client.on('close',()=>closeBoth(1000,'Cliente cerrado'));
   upstream.on('close',code=>closeBoth(code===1008?1008:1011,'Backend cerrado'));
