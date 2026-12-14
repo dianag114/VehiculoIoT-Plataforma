@@ -280,11 +280,16 @@ def configured_continuous_codes():
     configured = {code.strip() for code in os.getenv("IOT_WSS_CONTINUOUS_CODES", "").split(",")}
     if not configured <= {str(code) for code in CONTINUOUS_CODES}:
         return ()
-    return tuple(code for code in physical_codes_for(BANK_VEHICLE) if code in CONTINUOUS_CODES and str(code) in configured)
+    return tuple(code for code in physical_movement_codes() if code in CONTINUOUS_CODES and str(code) in configured)
 
 
 def continuous_codes(link):
-    if not link or (link.event_capable and (not link.event_verified or not link.anchor_id)):
+    if (not link
+            or link is not devices.get(BANK_VEHICLE)
+            or not link.registered
+            or not link.physical_map_ok
+            or not device_is_online(BANK_VEHICLE)
+            or (link.event_capable and (not link.event_verified or not link.anchor_id))):
         return ()
     return tuple(code for code in configured_continuous_codes() if code in link.continuous_codes)
 
