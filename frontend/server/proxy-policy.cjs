@@ -12,6 +12,7 @@ function settings(env=process.env) {
     return {upstream:upstream.origin,origin:origin.origin,
       privateAccess:env.IOT_PROXY_ENABLE_PRIVATE==='1',
       monitoring:env.IOT_PROXY_ENABLE_PRIVATE==='1' && (env.IOT_PROXY_ENABLE_MONITOR==='1' || env.IOT_PROXY_ENABLE_WSS==='1'),
+      controlCheck:env.IOT_PROXY_ENABLE_PRIVATE==='1' && env.IOT_PROXY_ENABLE_CONTROL_CHECK==='1',
       websocket:env.IOT_PROXY_ENABLE_PRIVATE==='1' && env.IOT_PROXY_ENABLE_WSS==='1'};
   } catch {return null;}
 }
