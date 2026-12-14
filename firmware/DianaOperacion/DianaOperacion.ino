@@ -301,10 +301,11 @@ bool receiveChallenge(JsonObjectConst reply, bool &announce) {
 
 bool receiveOperation(JsonObjectConst reply) {
   const JsonString id = reply["operation_id"].as<JsonString>();
+  const uint32_t receivedAt = millis();
 
   if (!sessionRequested ||
       armed ||
-      deadlineReached(millis(), sessionDeadline) ||
+      deadlineReached(receivedAt, sessionDeadline) ||
       !validNonce(id) ||
       !reply["caducidad_ms"].is<uint32_t>()) {
     revokeLocalSession();
@@ -314,13 +315,14 @@ bool receiveOperation(JsonObjectConst reply) {
   const uint32_t duration =
       reply["caducidad_ms"].as<uint32_t>();
 
-  if (duration == 0 || duration > 5000) {
+  const uint32_t transit = receivedAt - pollSentAt;
+  if (duration > 5000 || transit >= duration) {
     revokeLocalSession();
     return false;
   }
 
   if (operationId[0] != '\0') {
-    if (deadlineReached(millis(), operationDeadline) ||
+    if (deadlineReached(receivedAt, operationDeadline) ||
         strcmp(operationId, id.c_str()) != 0) {
       revokeLocalSession();
       return false;
@@ -329,7 +331,7 @@ bool receiveOperation(JsonObjectConst reply) {
 
   if (operationId[0] == '\0') {
     if (pendingChallenge[0] == '\0' ||
-        deadlineReached(millis(), challengeDeadline) ||
+        deadlineReached(receivedAt, challengeDeadline) ||
         strcmp(pendingChallenge, id.c_str()) != 0) {
       allOff();
       revokeLocalSession();
@@ -339,7 +341,9 @@ bool receiveOperation(JsonObjectConst reply) {
 
   memcpy(operationId, id.c_str(), 32);
   operationId[32] = '\0';
-  operationDeadline = millis() + duration;
+  // Una sesión ya consentida vive únicamente mientras se renueva su concesión.
+  operationDeadline = receivedAt + duration - transit;
+  sessionDeadline = operationDeadline;
 
   return true;
 }
@@ -979,6 +983,8 @@ void loop() {
     completedContinuous = stopped;
     revokeLocalSession();
     armed = stopConfirmed = false;
+    Serial.printf("Traccion: corte Timer1, canal=%d secuencia=%lu.\n",
+                  stopped.code, static_cast<unsigned long>(stopped.sequence));
     if (!sendMotionEventAck(stopped, true, true)) failLink("ERROR_ACK_CORTE_LOCAL");
     return;
   }
