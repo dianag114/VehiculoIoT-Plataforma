@@ -29,11 +29,32 @@ jobs:
       - name: Preparar solo el sitio estático
         run: |
           mkdir _site
-          cp frontend/index.html _site/
-          cp -R frontend/assets _site/
+          # Las cookies, el catálogo y WSS pertenecen al origen de la plataforma.
+          cat > _site/index.html <<'HTML'
+          <!doctype html>
+          <html lang="es">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <meta name="referrer" content="no-referrer">
+            <meta http-equiv="refresh" content="0; url=https://vehiculoo-iot.duckdns.org/plataforma/">
+            <title>Acceso a Vehículo IoT</title>
+            <style>
+              body { background:#0c0b19; color:#f5f3ff; font:1rem system-ui; display:grid; place-items:center; min-height:100svh; margin:0 }
+              main { text-align:center; padding:2rem }
+              a { color:#56e4df }
+            </style>
+          </head>
+          <body>
+            <main>
+              <h1>Vehículo IoT</h1>
+              <p>Abriendo el acceso seguro…</p>
+              <a href="https://vehiculoo-iot.duckdns.org/plataforma/">Abrir la plataforma</a>
+            </main>
+          </body>
+          </html>
+          HTML
           test -s _site/index.html
-          test -s _site/assets/js/app.js
-          test -z "$(find _site -type l -print -quit)"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
