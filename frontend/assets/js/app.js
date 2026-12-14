@@ -2,7 +2,7 @@ import { mountDashboard } from './administracion/dashboard.js';
 import { createOperationSession } from './core/operation-session.js?v=diana-flash-local';
 import { readableCommand, readableDate } from './monitoreo/format.js';
 import { api } from './core/api-client.js?v=mandos-20261214';
-import { operationOrigin, websocketEnabled, monitoringEnabled } from './core/config.js?v=diana-historial-20261210';
+import { operationOrigin, websocketEnabled, monitoringEnabled, bankPulseEnabled, physicalMotionEnabled } from './core/config.js?v=diana-historial-20261210';
 import { hasBankContract, hasVerifiedSafetyContract } from './core/physical-release.js?v=continuo-operativo';
 import { monitorChannel, controlChannel } from './core/ws-client.js?v=continuo-operativo';
 import { mountBank } from './core/bank.js?v=continuo-operativo';
@@ -96,7 +96,7 @@ const physicalAckTimeoutMs = 2200; // La orden aún caduca a los 3000 ms en el s
 const movementIntervalMs = 350;
 const bank = mountBank({
   eligible: () => !virtualMode && eligible() && hasBankContract(releaseConfiguration, selected?.id_vehiculo),
-  ready: () => deviceControl?.banco_disponible === true && deviceReady && commands.has(9) && stopAvailable() && !transition && !stopOrder && !armed && !arming && !preview && !virtualMode && !document.hidden &&
+  ready: () => bankPulseEnabled && deviceControl?.banco_disponible === true && deviceReady && commands.has(9) && stopAvailable() && !transition && !stopOrder && !armed && !arming && !preview && !virtualMode && !document.hidden &&
     releaseConfiguration?.banco_vehiculo === Number(selected.id_vehiculo),
   allowsCode: code => commands.has(code) && deviceControl?.pulsos_banco?.includes(code),
   vehicleId: () => selected?.id_vehiculo,
@@ -174,7 +174,7 @@ function eligible() {
 }
 
 function ready() {
-  return !preview && !virtualMode && !bank.inProgress() && hasVerifiedSafetyContract(releaseConfiguration) && eligible() && deviceReady && deviceControl?.mapa_compatible === true &&
+  return physicalMotionEnabled && !preview && !virtualMode && !bank.inProgress() && hasVerifiedSafetyContract(releaseConfiguration) && eligible() && deviceReady && deviceControl?.mapa_compatible === true &&
     deviceControl.liberacion_normal === true && deviceControl.movimientos_fisicos?.some(physicalCodeAllowed) && channel?.isReady() && commands.has(9) &&
     typeof user.csrf === 'string' && Boolean(user.csrf) && !document.hidden && document.hasFocus();
 }
@@ -206,9 +206,11 @@ function refreshControls() {
   else if (!deviceControl.conectado) blockers.push('ESP8266 desconectado del servidor');
   else if (!deviceControl.mapa_compatible) blockers.push('ESP8266 autenticado con mapa físico incompatible');
   else if (!commands.has(9)) blockers.push('DETENER falta en el catálogo físico autorizado');
-  if (bankConfigured) blockers.push(deviceControl && !deviceControl.pulsos_banco?.length
+  if (bankConfigured && !bankPulseEnabled) blockers.push('Pulsos de banco pendientes de validar el ESP8266 y el circuito');
+  else if (bankConfigured) blockers.push(deviceControl && !deviceControl.pulsos_banco?.length
     ? 'Banco sin salidas con límite de pulso verificado'
     : 'Encendido bloqueado durante el banco. Usa DETENER y abre Banco de pruebas');
+  else if (!physicalMotionEnabled) blockers.push('Liberacion de movimiento pendiente de validar');
   else if (!hasVerifiedSafetyContract(releaseConfiguration)) blockers.push('El servidor no ha liberado la operación normal');
   else if (deviceControl && !deviceControl.movimientos_fisicos?.some(physicalCodeAllowed))
     blockers.push('La unidad no anuncia una salida disponible con el perfil aprobado');

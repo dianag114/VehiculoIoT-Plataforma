@@ -10,11 +10,14 @@ export function controlChannel(id, onStatus = ()=>{}) {
   let closed=false;
   const openingTimeout=setTimeout(()=>socket.close(),9000);
   const fail=()=>{ready=false;for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error('WSS cerrado; resultado no confirmado'));}pending.clear();};
-  socket.addEventListener('open',()=>{clearTimeout(openingTimeout);if(!closed){ready=true;onStatus('Conectado');}});
+  socket.addEventListener('open',()=>{if(!closed)onStatus('Verificando enlace');});
   socket.addEventListener('close',()=>{clearTimeout(openingTimeout);fail();if(!closed)onStatus('Desconectado');});
   socket.addEventListener('error',()=>{if(!closed)onStatus('Error WSS');});
   socket.addEventListener('message',e=>{
     let data;try{data=JSON.parse(e.data);}catch{return;}
+    if(data?.tipo==='proxy_listo' && Number(data.id_vehiculo)===Number(id) && !closed && !ready){
+      clearTimeout(openingTimeout);ready=true;onStatus('Conectado');return;
+    }
     const p=pending.get(data?.request_id);if(!p)return;
     pending.delete(data.request_id);clearTimeout(p.timer);
     if(data.tipo==='error')p.reject(new Error(data.detalle || 'Solicitud WSS rechazada'));else p.resolve(data);

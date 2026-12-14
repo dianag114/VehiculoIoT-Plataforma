@@ -13,6 +13,8 @@ function settings(env=process.env) {
       privateAccess:env.IOT_PROXY_ENABLE_PRIVATE==='1',
       monitoring:env.IOT_PROXY_ENABLE_PRIVATE==='1' && (env.IOT_PROXY_ENABLE_MONITOR==='1' || env.IOT_PROXY_ENABLE_WSS==='1'),
       device:env.IOT_PROXY_ENABLE_DEVICE==='1' && env.IOT_PROXY_ENABLE_PRIVATE==='1',
+      bankPulse:env.IOT_PROXY_ENABLE_PRIVATE==='1' && env.IOT_PROXY_ENABLE_WSS==='1' && env.IOT_PROXY_ENABLE_BANK_PULSE==='1',
+      physicalMotion:env.IOT_PROXY_ENABLE_PRIVATE==='1' && env.IOT_PROXY_ENABLE_WSS==='1' && env.IOT_PROXY_ENABLE_PHYSICAL_MOTION==='1',
       controlCheck:env.IOT_PROXY_ENABLE_PRIVATE==='1' && env.IOT_PROXY_ENABLE_CONTROL_CHECK==='1',
       websocket:env.IOT_PROXY_ENABLE_PRIVATE==='1' && env.IOT_PROXY_ENABLE_WSS==='1'};
   } catch {return null;}
@@ -33,4 +35,10 @@ function wsRoute(channel,id) {
 function channelAllowed(cfg,channel) {
   return channel==='monitoreo' ? cfg?.monitoring===true : channel==='dispositivo' ? cfg?.device===true : channel==='control' && cfg?.websocket===true;
 }
-module.exports={settings,restRoute,wsRoute,channelAllowed};
+function controlMessageAllowed(cfg,type) {
+  if(!cfg?.websocket)return false;
+  if(['catalogo','estado_control','estado','detener','operacion_revocar','movimiento_fin'].includes(type))return true;
+  if(type==='banco_pulso')return cfg.bankPulse===true && cfg.physicalMotion!==true;
+  return cfg.physicalMotion===true && ['orden','operacion_solicitar','operacion_estado','operacion_renovar','movimiento_inicio','movimiento_renovar'].includes(type);
+}
+module.exports={settings,restRoute,wsRoute,channelAllowed,controlMessageAllowed};

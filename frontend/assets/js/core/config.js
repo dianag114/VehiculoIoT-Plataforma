@@ -7,6 +7,8 @@ export const backendIntegrated = status?.privateAccess === true && status?.origi
 export const operationOrigin = backendIntegrated && location.protocol === 'https:' && location.hostname.endsWith('.vercel.app');
 export const monitoringEnabled = operationOrigin && status?.monitoring === true;
 export const websocketEnabled = operationOrigin && status?.websocket === true;
+export const bankPulseEnabled = websocketEnabled && status?.bankPulse === true;
+export const physicalMotionEnabled = websocketEnabled && status?.physicalMotion === true;
 export const endpoints = Object.freeze({
   health: '/health',
   login: '/api/auth/login',

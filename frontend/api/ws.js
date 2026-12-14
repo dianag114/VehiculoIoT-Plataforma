@@ -2,7 +2,7 @@
 const {createServer}=require('node:http');
 const {randomUUID}=require('node:crypto');
 const {WebSocket,WebSocketServer}=require('ws');
-const {settings,wsRoute,channelAllowed}=require('../server/proxy-policy.cjs');
+const {settings,wsRoute,channelAllowed,controlMessageAllowed}=require('../server/proxy-policy.cjs');
 const server=createServer((req,res)=>{res.writeHead(426,{'Cache-Control':'no-store'});res.end();});
 const wss=new WebSocketServer({server,path:'/api/ws',maxPayload:16384,perMessageDeflate:false});
 wss.on('connection',(client,req)=>{
@@ -48,6 +48,10 @@ wss.on('connection',(client,req)=>{
   }
   client.on('message',(data,binary)=>{
     if(check || channel==='monitoreo'){closeBoth(1008,'Canal de solo lectura');return;}
+    if(channel==='control'){
+      let message;try{if(binary)throw Error();message=JSON.parse(data.toString());}catch{closeBoth(1008,'Trama invalida');return;}
+      if(!controlMessageAllowed(cfg,message?.tipo)){closeBoth(1008,'Operacion no habilitada');return;}
+    }
     forward(upstream,data,binary);
   });
   if(check){
@@ -61,7 +65,13 @@ wss.on('connection',(client,req)=>{
       client.send(JSON.stringify(result),err=>closeBoth(err?1011:1000,'Diagnostico terminado'));
     });
     client.once('close',()=>clearTimeout(timer));
-  }else upstream.on('message',(data,binary)=>forward(client,data,binary));
+  }else{
+    // El panel no puede enviar solicitudes hasta que FastAPI acepte el enlace.
+    if(channel==='control')upstream.once('open',()=>{
+      if(!closed && client.readyState===WebSocket.OPEN)client.send(JSON.stringify({tipo:'proxy_listo',id_vehiculo:Number(id)}),err=>{if(err)closeBoth();});
+    });
+    upstream.on('message',(data,binary)=>forward(client,data,binary));
+  }
   client.on('close',()=>closeBoth(1000,'Cliente cerrado'));
   upstream.on('close',code=>closeBoth(code===1008?1008:1011,'Backend cerrado'));
   client.on('error',()=>closeBoth());
