@@ -1,8 +1,8 @@
 import { PHYSICAL_MAP } from '../control/command-catalog.js?v=mapa-v2';
-import {API_BASE,endpoints,operationOrigin} from './config.js?v=diana-historial-20261210';
+import {API_BASE,endpoints,operationOrigin,websocketEnabled} from './config.js?v=diana-historial-20261210';
 
 export function controlChannel(id, onStatus = ()=>{}) {
-  if(!operationOrigin || location.origin !== API_BASE) throw new Error('Abre la plataforma en el dominio HTTPS del servidor');
+  if(!websocketEnabled || !operationOrigin || location.origin !== API_BASE) throw new Error('Abre la plataforma en el dominio HTTPS del servidor');
   if(!Number.isSafeInteger(Number(id)) || Number(id)<1) throw new Error('Unidad inválida');
   const socket=new WebSocket(endpoints.control(id));
   const pending=new Map();
@@ -63,7 +63,7 @@ export function controlChannel(id, onStatus = ()=>{}) {
 }
 
 export function monitorChannel(id,onEvent,onStatus=()=>{}){
-  if(!operationOrigin || location.origin!==API_BASE)throw new Error('Origen no autorizado');
+  if(!websocketEnabled || !operationOrigin || location.origin!==API_BASE)throw new Error('Origen no autorizado');
   const socket=new WebSocket(endpoints.monitor(id));
   const openingTimeout=setTimeout(()=>socket.close(),9000);
   socket.onopen=()=>{clearTimeout(openingTimeout);onStatus('Conectado');};

@@ -1,0 +1,7 @@
+{
+  "name": "vehiculoiot-vercel-proxy",
+  "private": true,
+  "dependencies": {
+    "ws": "8.23.0"
+  }
+}

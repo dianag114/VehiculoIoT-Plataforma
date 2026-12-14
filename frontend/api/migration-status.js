@@ -1,18 +1,10 @@
-// Estado real del candidato: el backend todavía no está integrado.
-// No simula catálogo, identidad ni disponibilidad de la máquina.
-module.exports = function handler(req, res) {
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    res.setHeader('Allow', 'GET, HEAD');
-    return res.status(405).end();
-  }
-  res.status(503);
-  if (req.method === 'HEAD') return res.end();
-  return res.json({
-    api: 'no disponible',
-    rds: 'no verificado',
-    control_habilitado: false,
-    detail: 'Backend pendiente de migrar a Vercel'
-  });
+const {settings}=require('../server/proxy-policy.cjs');
+module.exports=function(req,res){
+  res.setHeader('Cache-Control','no-store');
+  if(!['GET','HEAD'].includes(req.method))return res.status(405).end();
+  const cfg=settings();
+  const ready=Boolean(cfg?.privateAccess);
+  res.status(200);
+  if(req.method==='HEAD')return res.end();
+  return res.json({privateAccess:ready,websocket:Boolean(cfg?.websocket),origin:cfg?.origin||null});
 };

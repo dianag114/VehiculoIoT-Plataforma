@@ -10,19 +10,35 @@
   "rewrites": [
     {
       "source": "/health",
-      "destination": "/api/migration-status"
+      "destination": "/api/relay?route=/health"
     },
     {
       "source": "/backend-health",
-      "destination": "/api/migration-status"
+      "destination": "/api/relay?route=/health"
     },
     {
       "source": "/api/catalogo",
-      "destination": "/api/migration-status"
+      "destination": "/api/relay?route=/api/catalogo"
     },
     {
-      "source": "/acceso-disponible",
-      "destination": "/api/migration-status"
+      "source": "/api/auth/:action",
+      "destination": "/api/relay?route=/api/auth/:action"
+    },
+    {
+      "source": "/api/me",
+      "destination": "/api/relay?route=/api/me"
+    },
+    {
+      "source": "/api/vehiculos",
+      "destination": "/api/relay?route=/api/vehiculos"
+    },
+    {
+      "source": "/api/vehiculos/:id/:path*",
+      "destination": "/api/relay?route=/api/vehiculos/:id/:path*"
+    },
+    {
+      "source": "/api/control/modo",
+      "destination": "/api/relay?route=/api/control/modo"
     }
   ],
   "headers": [
