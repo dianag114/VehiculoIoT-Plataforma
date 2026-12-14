@@ -3,7 +3,7 @@ import { createOperationSession } from './core/operation-session.js?v=diana-flas
 import { readableCommand, readableDate } from './monitoreo/format.js';
 import { api } from './core/api-client.js?v=diana-historial-20261210';
 import { operationOrigin } from './core/config.js?v=diana-historial-20261210';
-import { hasVerifiedSafetyContract } from './core/physical-release.js?v=diana-stop-20261209';
+import { hasVerifiedSafetyContract, loadControlCatalog, movementMode } from './core/physical-release.js?v=control-1';
 import { monitorChannel, controlChannel } from './core/ws-client.js?v=diana-inicio-continuo';
 import { mountBank } from './core/bank.js?v=diana-final-20261210';
 import { commandKeys, labels, virtualVoiceCodes, virtualCabinLabels } from './control/command-catalog.js?v=diana-sensores-20261210';
@@ -187,9 +187,17 @@ function refreshControls() {
   if (!hasVerifiedSafetyContract(releaseConfiguration)) blockers.push('Movimiento pendiente de validación física');
   if (selected && deviceReady && !eligible()) blockers.push('La sesión o unidad no autoriza el control');
   else if (selected && deviceReady && !channel?.isReady()) blockers.push('Canal de control sin conexión');
+  else if (selected && deviceReady && !commands.has(9)) blockers.push('Falta DETENER en el catálogo compartido por API y WSS');
+  if (eligible() && !user.csrf) blockers.push('Sesión sin token CSRF');
+  if (document.hidden || !document.hasFocus()) blockers.push('Vuelve a la pestaña de control');
+  const available = [...commands.keys()].filter(physicalCodeAllowed);
+  const waiting = [...commands.keys()].some(code => modeFor(code) === 'waiting');
+  const summary = waiting ? 'Faltan capacidades del ESP8266. Desarma y vuelve a autorizar para actualizar.' :
+    available.length ? 'Movimientos disponibles: ' + available.length + ' de 8.' :
+    'Sin movimientos autorizados. Revisa el catálogo y la configuración física.';
   notice(virtualMode || preview ? 'Simulación local · solo gemelo digital.' :
     user?.rol === 'ADMINISTRADOR' ? 'Administración: la operación física requiere iniciar sesión como operador asignado.' :
-    armed ? 'Control habilitado.' : arming && armingStatus ? armingStatus :
+    armed ? 'Control habilitado. ' + summary : arming && armingStatus ? armingStatus :
     blockers.length ? blockers.join(' · ') + '.' : lastSafetyStop ?? 'Control desarmado.');
   $('virtual-mode').disabled = transition || armed || arming || Boolean(stopOrder || activeOrder || demoRun) ||
     physicalNeedsStop || bank.inProgress();
@@ -567,9 +575,13 @@ async function connectControl() {
       }
       controlRetryAttempts = 0;
       refreshControls();
-      Promise.all([socket.catalog(), api.commands(id)]).then(([result, rest]) => {
+      loadControlCatalog(
+        () => Promise.all([socket.catalog(), api.commands(id)]),
+        () => channel === socket && socket.isReady() && current === connectionEpoch && eligible()
+      ).then(pair => {
+        if (!pair) return;
+        const [result, rest] = pair;
         if (channel !== socket) return;
-        if (!Array.isArray(result.comandos) || !Array.isArray(rest)) throw new Error('Catálogo de control no disponible.');
         const remoteCatalog = result.comandos
           .filter(item => item != null)
           .map(item => ({ id: Number(item.id_comando), code: item.codigo == null ? null : Number(item.codigo) }));
@@ -732,18 +744,20 @@ function commandFor(origin, key) {
   return regular;
 }
 
+function modeFor(code) {
+  return movementMode(releaseConfiguration, selected?.id_vehiculo, code);
+}
+
 function requiresContinuous(code) {
-  return Number(selected?.id_vehiculo) === 1 && releaseConfiguration?.continuo_configurado === true &&
-    (code === 1 || code === 2 || releaseConfiguration.movimientos_continuos_configurados?.includes(code));
+  return ['continuous', 'waiting'].includes(modeFor(code));
 }
 
 function canUseContinuous(code) {
-  return Number(selected?.id_vehiculo) === 1 && releaseConfiguration?.movimientos_continuos?.includes(code);
+  return modeFor(code) === 'continuous';
 }
 
 function physicalCodeAllowed(code) {
-  const allowed = releaseConfiguration?.movimientos_fisicos;
-  return !Array.isArray(allowed) || allowed.includes(code);
+  return ['pulse', 'continuous'].includes(modeFor(code));
 }
 
 function settleContinuousInput(input, safeToContinue) {
@@ -782,7 +796,7 @@ function endContinuousInput() {
 
 function startContinuousInput(code, modality, duration) {
   const authorization = operationSession.orderId();
-  if (continuousInput || activeOrder || stopOrder || physicalNeedsStop ||
+  if (!canUseContinuous(code) || continuousInput || activeOrder || stopOrder || physicalNeedsStop ||
       !armed || !ready() || !authorization || !commands.has(code)) return false;
   const input = continuousInput = { id: crypto.randomUUID(), socket: channel, csrf: user.csrf, ending: false };
   update({ requested: physicalLabel(code), result: 'Esperando confirmación del ESP8266' });
@@ -829,7 +843,7 @@ function dispatchMovement(code, modality) {
     update({ result: 'Orden en curso. Espera DETENER antes de otro movimiento.' });
     return false;
   }
-  if (!armed || !operationSession.valid() || !ready() || !commands.has(code) || !physicalCodeAllowed(code) ||
+  if (!armed || !operationSession.valid() || !ready() || !commands.has(code) || modeFor(code) !== 'pulse' ||
       performance.now() - lastSend < movementIntervalMs) {
     update({ result: 'Orden bloqueada. Verifica la habilitación y el catálogo.' });
     return false;
@@ -1190,8 +1204,6 @@ $('arm').addEventListener('click', async () => {
 
           refreshControls();
 
-          notice('Control autorizado temporalmente.');
-
         } catch (error) {
           if (attempt !== armAttempt) return;
           lastSafetyStop = error.message;
@@ -1235,10 +1247,12 @@ $('virtual-mode').addEventListener('click', async () => {
   const current = epoch;
   const configuration = await api.mode().catch(() => null);
   if (lockedSession || current !== epoch || !virtualMode || $('virtual-mode').disabled) return;
-  if (configuration) {
-    releaseConfiguration = configuration;
-    serverAllowsReal = configuration.modo === 'wss';
+  if (!configuration) {
+    notice('No se pudo verificar el modo físico. Continúas en simulación.');
+    return;
   }
+  releaseConfiguration = configuration;
+  serverAllowsReal = configuration.modo === 'wss';
   setVirtualMode(false);
   if (eligible() && !channel?.isReady()) void connectControl();
 });
@@ -1469,7 +1483,8 @@ function readyForDemo() {
   return selectedDemo && Number(selected?.id_vehiculo) === Number(selectedDemo.unit) &&
     !continuousInput && !activeOrder && !stopOrder && !physicalNeedsStop && !transition && !switchingMethod &&
     navigation.current === 'control' && armed && operationSession.valid() && ready() &&
-    selectedDemo.steps.every(({ code, commandId }) => commands.get(code) === commandId);
+    selectedDemo.steps.every(({ code, commandId }) =>
+      commands.get(code) === commandId && (code === 9 || physicalCodeAllowed(code)));
 }
 
 function waitBetweenSteps(ms, signal) {
